@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f172a'/%3E%3Ctext x='32' y='45' text-anchor='middle' font-size='38' font-weight='900' fill='%23facc15'%3ET%3C/text%3E%3C/svg%3E" />
+<title>THEFT CITY — California Open-World FPS Sandbox</title>
+<style>
+  :root {
+    --gold: #facc15;
+    --coral: #fb7185;
+    --cyan: #38bdf8;
+    --green: #4ade80;
+    --red: #f43f5e;
+    --panel: rgba(10, 15, 26, 0.92);
+    --border: rgba(255, 255, 255, 0.14);
+  }
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: #070b14;
+    font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Malgun Gothic', sans-serif;
+    color: #f8fafc;
+  }
+  #glCanvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; }
+
+  /* Subtle Speed Lines & Damage Flash Overlays */
+  #speedLines {
+    position: fixed; inset: 0; pointer-events: none; z-index: 6; opacity: 0;
+    background: repeating-conic-gradient(from 0deg at 50% 50%, rgba(255,255,255,0.12) 0deg 1.5deg, transparent 1.5deg 15deg);
+    -webkit-mask-image: radial-gradient(circle at center, transparent 48%, black 92%);
+    mask-image: radial-gradient(circle at center, transparent 48%, black 92%);
+    transition: opacity 0.12s;
+  }
+  #bloodVignette {
+    position: fixed; inset: 0; pointer-events: none; z-index: 7; opacity: 0;
+    background: radial-gradient(circle at center, transparent 46%, rgba(220, 24, 38, 0.72) 100%);
+  }
+
+  /* =====================================================================
+     GTA-STYLE TITLE SCREEN (City Poster Artwork + Start / Settings / Exit)
+     ===================================================================== */
+  #titleScreen {
+    position: fixed; inset: 0; z-index: 60;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: radial-gradient(ellipse at center, rgba(15, 23, 42, 0.56) 0%, rgba(5, 8, 16, 0.90) 100%);
+    padding: 20px;
+  }
+  .title-frame {
+    width: min(900px, 92vw);
+    border-radius: 16px;
+    overflow: hidden;
+    border: 2px solid rgba(250, 204, 21, 0.55);
+    box-shadow: 0 28px 80px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 255, 255, 0.08);
+    background: #0b1120;
+  }
+  #titleArtCanvas {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 960 / 430;
+  }
+  .title-menu {
+    display: flex;
+    gap: 14px;
+    justify-content: center;
+    padding: 18px 24px 20px;
+    background: linear-gradient(180deg, #0d1424 0%, #070b14 100%);
+    border-top: 1px solid rgba(255, 255, 255, 0.10);
+  }
+  .gta-btn {
+    min-width: 170px;
+    padding: 14px 28px;
+    border-radius: 10px;
+    font-size: 17px;
+    font-weight: 900;
+    letter-spacing: 0.8px;
+    cursor: pointer;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    transition: transform 0.12s, background 0.15s, border-color 0.15s, box-shadow 0.15s;
+  }
+  .gta-btn:hover { transform: translateY(-2px); }
+  .gta-btn:active { transform: translateY(0); }
+  .gta-btn.primary {
+    background: linear-gradient(135deg, #facc15, #f97316);
+    color: #0b101b;
+    border-color: #fde047;
+    box-shadow: 0 8px 26px rgba(249, 115, 22, 0.36);
+  }
+  .gta-btn.secondary {
+    background: rgba(30, 41, 59, 0.92);
+    color: #f8fafc;
+  }
+  .gta-btn.secondary:hover { background: rgba(51, 65, 85, 0.95); border-color: rgba(56, 189, 248, 0.65); }
+  .gta-btn.danger {
+    background: rgba(69, 16, 26, 0.9);
+    color: #fecdd3;
+    border-color: rgba(244, 63, 94, 0.45);
+  }
+  .gta-btn.danger:hover { background: rgba(159, 18, 57, 0.92); }
+  .title-hint {
+    margin-top: 12px;
+    font-size: 12.5px;
+    color: rgba(226, 232, 240, 0.78);
+    letter-spacing: 0.3px;
+    text-align: center;
+  }
+
+  /* =====================================================================
+     ULTRA-MINIMALIST GAMEPLAY HUD (NO CLUTTER!)
+     ===================================================================== */
+  #hud { position: fixed; inset: 0; pointer-events: none; z-index: 20; display: none; }
+
+  /* Center Reticle + Hitmarker */
+  #reticle {
+    position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    width: 24px; height: 24px; pointer-events: none;
+  }
+  .ret-dot {
+    position: absolute; left: 50%; top: 50%; width: 4px; height: 4px;
+    background: rgba(255,255,255,0.92); border-radius: 50%;
+    transform: translate(-50%, -50%); box-shadow: 0 0 4px rgba(0,0,0,0.8);
+  }
+  .ret-line { position: absolute; background: rgba(255,255,255,0.8); box-shadow: 0 0 3px rgba(0,0,0,0.85); transition: transform 0.08s; }
+  .ret-t { left: 11px; top: 1px; width: 2px; height: 6px; }
+  .ret-b { left: 11px; bottom: 1px; width: 2px; height: 6px; }
+  .ret-l { top: 11px; left: 1px; width: 6px; height: 2px; }
+  .ret-r { top: 11px; right: 1px; width: 6px; height: 2px; }
+  #hitMarker {
+    position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    width: 22px; height: 22px; opacity: 0; pointer-events: none;
+  }
+  #hitMarker::before, #hitMarker::after {
+    content: ''; position: absolute; left: 50%; top: 50%; width: 18px; height: 2.5px;
+    background: currentColor; border-radius: 2px;
+  }
+  #hitMarker::before { transform: translate(-50%, -50%) rotate(45deg); }
+  #hitMarker::after  { transform: translate(-50%, -50%) rotate(-45deg); }
+
+  /* Bottom-Left Compact Circular Radar + Slim HP / Armor Bars */
+  #radarWrap {
+    position: fixed; left: 20px; bottom: 20px;
+    display: flex; flex-direction: column; align-items: center; gap: 7px;
+  }
+  #radarFrame {
+    width: 150px; height: 150px; border-radius: 50%;
+    border: 3px solid rgba(248, 250, 252, 0.72);
+    box-shadow: 0 8px 28px rgba(0,0,0,0.55), inset 0 0 0 2px rgba(15,23,42,0.8);
+    overflow: hidden; background: #0c4a6e; position: relative;
+  }
+  #radarCanvas { display: block; width: 100%; height: 100%; }
+  .vital-bars {
+    width: 150px; display: grid; grid-template-columns: 1fr 1fr; gap: 5px;
+  }
+  .vbar {
+    height: 7px; border-radius: 4px; background: rgba(15, 23, 42, 0.85);
+    border: 1px solid rgba(255,255,255,0.18); overflow: hidden;
+  }
+  .vbar-fill { height: 100%; width: 100%; transition: width 0.14s; }
+  #hpFill { background: linear-gradient(90deg, #22c55e, #4ade80); }
+  #armorFill { background: linear-gradient(90deg, #0284c7, #38bdf8); }
+
+  /* Top-Right Clean Cash + Active Weapon Ammo + On-Demand Wanted Stars */
+  #topRightHud {
+    position: fixed; top: 18px; right: 22px;
+    display: flex; flex-direction: column; align-items: flex-end; gap: 5px;
+    text-shadow: 0 2px 8px rgba(0, 0, 0, 0.85);
+  }
+  #cashDisplay {
+    font-size: 30px; font-weight: 900; color: #4ade80;
+    letter-spacing: 0.4px; font-variant-numeric: tabular-nums;
+  }
+  #weaponReadout {
+    display: flex; align-items: baseline; gap: 8px;
+    font-size: 14px; font-weight: 800; color: #f8fafc;
+  }
+  #ammoText { font-size: 17px; color: #facc15; font-variant-numeric: tabular-nums; }
+  #reloadTrack {
+    width: 130px; height: 4px; border-radius: 3px;
+    background: rgba(15,23,42,0.75); overflow: hidden; display: none;
+  }
+  #reloadFill { height: 100%; width: 0%; background: #facc15; }
+  #wantedStars {
+    display: none; gap: 4px; font-size: 22px; margin-top: 2px;
+  }
+  #wantedStars .star { color: rgba(255,255,255,0.22); }
+  #wantedStars .star.lit { color: #facc15; text-shadow: 0 0 12px rgba(250,204,21,0.8); }
+  #wantedStars.pulse .star.lit { animation: wantedFlash 0.65s infinite alternate; }
+  @keyframes wantedFlash {
+    from { color: #ef4444; text-shadow: 0 0 12px #ef4444; }
+    to   { color: #3b82f6; text-shadow: 0 0 12px #3b82f6; }
+  }
+  #missionBadge {
+    display: none; margin-top: 4px; padding: 6px 12px; border-radius: 8px;
+    background: rgba(10, 15, 26, 0.86); border: 1px solid rgba(74, 222, 128, 0.5);
+    font-size: 12.5px; font-weight: 800; color: #86efac;
+  }
+
+  /* Bottom-Right Driving-Only Speedometer */
+  #speedoHud {
+    position: fixed; right: 24px; bottom: 22px; display: none;
+    flex-direction: column; align-items: flex-end; gap: 3px;
+    padding: 10px 16px; border-radius: 12px;
+    background: rgba(10, 15, 26, 0.80); border: 1px solid rgba(255,255,255,0.14);
+  }
+  #speedVal { font-size: 38px; font-weight: 900; line-height: 1; color: #f8fafc; font-variant-numeric: tabular-nums; }
+  #speedUnit { font-size: 11px; font-weight: 800; color: #38bdf8; letter-spacing: 1.4px; }
+  #vehNameHud { font-size: 12.5px; font-weight: 700; color: #cbd5e1; }
+  #vehHpTrack { width: 118px; height: 5px; border-radius: 3px; background: rgba(255,255,255,0.15); overflow: hidden; margin-top: 3px; }
+  #vehHpFill { height: 100%; width: 100%; background: #4ade80; }
+
+  /* Temporary 2.5s GTA Region Nameplate */
+  #districtBanner {
+    position: fixed; right: 26px; bottom: 110px; text-align: right;
+    opacity: 0; transform: translateY(10px); transition: opacity 0.35s, transform 0.35s;
+    text-shadow: 0 3px 12px rgba(0, 0, 0, 0.9);
+  }
+  #districtBanner.show { opacity: 1; transform: translateY(0); }
+  #distName { font-size: 28px; font-weight: 900; color: #fef08a; letter-spacing: 0.4px; }
+  #distSub { font-size: 12px; font-weight: 800; color: #e2e8f0; letter-spacing: 2.2px; }
+
+  /* On-Demand Restricted Zone Trespass Warning */
+  #trespassAlert {
+    position: fixed; top: 22px; left: 50%; transform: translateX(-50%);
+    display: none; flex-direction: column; align-items: center; gap: 6px;
+    padding: 11px 22px; border-radius: 10px; min-width: 320px;
+    background: rgba(127, 29, 29, 0.92); border: 2px solid #facc15;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.6);
+  }
+  #trespassTitle { font-size: 15px; font-weight: 900; color: #fef08a; }
+  #trespassBarTrack { width: 100%; height: 6px; background: rgba(0,0,0,0.45); border-radius: 4px; overflow: hidden; }
+  #trespassBarFill { height: 100%; width: 0%; background: #ef4444; }
+
+  /* On-Demand Interaction Prompt & Toast */
+  #promptBar {
+    position: fixed; bottom: 32px; left: 50%; transform: translateX(-50%);
+    display: none; padding: 9px 20px; border-radius: 10px;
+    background: rgba(10, 15, 26, 0.88); border: 1px solid rgba(250, 204, 21, 0.65);
+    font-size: 14px; font-weight: 800; color: #fef08a;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+  }
+  #toastStack {
+    position: fixed; top: 76px; left: 50%; transform: translateX(-50%);
+    display: flex; flex-direction: column; align-items: center; gap: 6px;
+    pointer-events: none; z-index: 35;
+  }
+  .toast-item {
+    padding: 8px 18px; border-radius: 9px; font-size: 13.5px; font-weight: 800;
+    background: rgba(10, 15, 26, 0.90); border: 1px solid rgba(255,255,255,0.16);
+    box-shadow: 0 6px 20px rgba(0,0,0,0.5);
+    animation: toastFade 2.8s forwards;
+  }
+  @keyframes toastFade {
+    0% { opacity: 0; transform: translateY(-6px); }
+    10% { opacity: 1; transform: translateY(0); }
+    82% { opacity: 1; }
+    100% { opacity: 0; transform: translateY(-8px); }
+  }
+
+  /* =====================================================================
+     GTA V-STYLE RADIAL WEAPON WHEEL (Hold Tab — 6 Categories / 15 Weapons)
+     ===================================================================== */
+  #weaponWheel {
+    position: fixed; inset: 0; z-index: 45; display: none;
+    align-items: center; justify-content: center;
+    background: rgba(4, 8, 16, 0.42);
+  }
+  .wheel-box { position: relative; width: 450px; height: 450px; }
+  #wheelSvg { width: 100%; height: 100%; filter: drop-shadow(0 12px 32px rgba(0,0,0,0.65)); }
+  .wheel-slice {
+    fill: rgba(15, 23, 42, 0.82); stroke: rgba(255,255,255,0.16); stroke-width: 2;
+    cursor: pointer; transition: fill 0.08s;
+  }
+  .wheel-slice.active { fill: rgba(250, 204, 21, 0.32); stroke: #facc15; stroke-width: 3; }
+  .wheel-slice.locked { fill: rgba(15, 23, 42, 0.50); }
+  .wheel-center {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    width: 192px; height: 192px; border-radius: 50%;
+    background: rgba(9, 13, 24, 0.95); border: 2px solid rgba(250, 204, 21, 0.55);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 14px 16px; text-align: center;
+  }
+  #wheelWepName { font-size: 14px; font-weight: 900; color: #fef08a; line-height: 1.2; }
+  #wheelWepSub { font-size: 10.5px; color: #94a3b8; margin-top: 2px; }
+  .wheel-sub-nav {
+    display: flex; align-items: center; gap: 10px; margin: 6px 0;
+  }
+  .wheel-nav-btn {
+    width: 22px; height: 22px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.22);
+    background: rgba(30,41,59,0.9); color: #f8fafc; font-weight: 900; font-size: 11px; cursor: pointer;
+  }
+  #wheelAmmo { font-size: 12px; font-weight: 800; color: #38bdf8; }
+  .wheel-stats { width: 100%; display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+  .wstat-row { display: flex; align-items: center; gap: 6px; font-size: 10px; color: #cbd5e1; }
+  .wstat-row span { width: 34px; text-align: right; }
+  .wstat-bar { flex: 1; height: 5px; background: rgba(255,255,255,0.14); border-radius: 3px; overflow: hidden; }
+  .wstat-fill { height: 100%; background: linear-gradient(90deg, #facc15, #f97316); }
+  .wheel-footer-tip {
+    position: absolute; bottom: -32px; left: 50%; transform: translateX(-50%);
+    white-space: nowrap; font-size: 12px; font-weight: 700; color: #e2e8f0;
+    background: rgba(9, 13, 24, 0.85); padding: 4px 14px; border-radius: 20px;
+  }
+
+  /* =====================================================================
+     MODALS (Shop, Graphics Settings, Pause, Exit, Wasted/Busted)
+     ===================================================================== */
+  .modal-backdrop {
+    position: fixed; inset: 0; z-index: 70; display: none;
+    align-items: center; justify-content: center;
+    background: rgba(4, 8, 16, 0.78); padding: 18px;
+  }
+  .modal-card {
+    width: min(860px, 94vw); max-height: 88vh; display: flex; flex-direction: column;
+    background: var(--panel); border: 1px solid rgba(255,255,255,0.18);
+    border-radius: 16px; box-shadow: 0 28px 75px rgba(0,0,0,0.8); overflow: hidden;
+  }
+  .modal-card.compact { width: min(520px, 92vw); }
+  .modal-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 15px 22px; background: rgba(15, 23, 42, 0.95);
+    border-bottom: 1px solid var(--border);
+  }
+  .modal-head h2 { margin: 0; font-size: 19px; font-weight: 900; color: #fef08a; }
+  .modal-close {
+    background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.18);
+    color: #f8fafc; width: 34px; height: 34px; border-radius: 8px;
+    font-size: 18px; cursor: pointer; font-weight: 800;
+  }
+  .modal-close:hover { background: rgba(244, 63, 94, 0.65); }
+  .modal-body { padding: 18px 22px; overflow-y: auto; flex: 1; }
+
+  .shop-tabs { display: flex; gap: 8px; padding: 12px 22px 0; background: rgba(15, 23, 42, 0.55); border-bottom: 1px solid var(--border); }
+  .shop-tab {
+    padding: 10px 18px; border: none; border-radius: 10px 10px 0 0;
+    background: transparent; color: #94a3b8; font-weight: 800; font-size: 14px; cursor: pointer;
+    border-bottom: 3px solid transparent;
+  }
+  .shop-tab.active { color: #fef08a; background: rgba(250, 204, 21, 0.12); border-bottom-color: #facc15; }
+
+  .supply-bar { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
+  .supply-btn {
+    flex: 1; min-width: 160px; padding: 10px 14px; border-radius: 10px;
+    background: rgba(30, 41, 59, 0.9); border: 1px solid rgba(74, 222, 128, 0.35);
+    color: #f8fafc; font-weight: 800; font-size: 13px; cursor: pointer;
+  }
+  .supply-btn:hover { background: rgba(16, 185, 129, 0.25); }
+
+  .item-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(238px, 1fr)); gap: 11px; }
+  .item-card {
+    background: rgba(15, 23, 42, 0.88); border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .item-card.owned { border-color: rgba(74, 222, 128, 0.45); }
+  .item-card.equipped { border-color: #facc15; background: rgba(250, 204, 21, 0.08); }
+  .item-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+  .item-title { font-size: 14.5px; font-weight: 900; color: #f8fafc; }
+  .item-sub { font-size: 11.5px; color: #94a3b8; }
+  .item-price { font-size: 13px; font-weight: 900; color: #4ade80; white-space: nowrap; }
+  .item-btn {
+    margin-top: 4px; padding: 8px 12px; border-radius: 8px; border: none;
+    font-weight: 900; font-size: 12.5px; cursor: pointer;
+    background: linear-gradient(135deg, #facc15, #f59e0b); color: #0f172a;
+  }
+  .item-btn.equip { background: #1e293b; color: #4ade80; border: 1px solid #4ade80; }
+  .item-btn.equipped { background: #4ade80; color: #052e16; }
+  .item-btn.buyveh { background: linear-gradient(135deg, #38bdf8, #0284c7); color: #082f49; }
+
+  /* Settings Grid */
+  .set-group { margin-bottom: 16px; }
+  .set-group h3 { margin: 0 0 10px; font-size: 13px; color: #38bdf8; letter-spacing: 1px; text-transform: uppercase; }
+  .set-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 14px;
+    padding: 9px 12px; border-radius: 9px; background: rgba(15, 23, 42, 0.72);
+    margin-bottom: 7px; font-size: 13.5px; font-weight: 700;
+  }
+  .seg-group { display: flex; gap: 5px; }
+  .seg-btn {
+    padding: 6px 12px; border-radius: 7px; border: 1px solid rgba(255,255,255,0.16);
+    background: rgba(30, 41, 59, 0.9); color: #cbd5e1; font-weight: 800; font-size: 12px; cursor: pointer;
+  }
+  .seg-btn.active { background: #facc15; color: #0f172a; border-color: #fde047; }
+  .set-slider { display: flex; align-items: center; gap: 10px; }
+  .set-slider input[type=range] { width: 150px; accent-color: #facc15; cursor: pointer; }
+  .set-slider span { min-width: 44px; text-align: right; color: #fef08a; font-variant-numeric: tabular-nums; }
+
+  /* WASTED / BUSTED Overlay */
+  #wastedOverlay {
+    position: fixed; inset: 0; z-index: 65; display: none;
+    flex-direction: column; align-items: center; justify-content: center;
+    background: rgba(6, 8, 14, 0.72);
+  }
+  #wastedTitle { font-size: 72px; font-weight: 900; letter-spacing: 6px; text-shadow: 0 6px 32px rgba(0,0,0,0.9); }
+  #wastedSub { font-size: 17px; font-weight: 700; color: #e2e8f0; margin-top: 8px; }
+</style>
+</head>
+<body>
+<canvas id="glCanvas"></canvas>
+<div id="speedLines"></div>
+<div id="bloodVignette"></div>
+
+<!-- GTA-STYLE TITLE SCREEN (Theft City Poster Artwork + Start / Settings / Exit) -->
+<div id="titleScreen">
+  <div class="title-frame">
+    <canvas id="titleArtCanvas" width="960" height="430"></canvas>
+    <div class="title-menu">
+      <button id="btnStart" class="gta-btn primary">시작</button>
+      <button id="btnTitleSettings" class="gta-btn secondary">설정</button>
+      <button id="btnTitleExit" class="gta-btn danger">종료</button>
+    </div>
+  </div>
+  <div class="title-hint">
+    WASD 이동 · 마우스 시점 (1인칭 고정) · Tab 원형 무기창 (15종) · F/E 탑승/상호작용 · B 총포상/차량 대리점 · Esc 설정
+  </div>
+</div>
+
+<!-- ULTRA-MINIMALIST HUD -->
+<div id="hud">
+  <div id="reticle">
+    <div class="ret-dot"></div>
+    <div class="ret-line ret-t"></div>
+    <div class="ret-line ret-b"></div>
+    <div class="ret-line ret-l"></div>
+    <div class="ret-line ret-r"></div>
+  </div>
+  <div id="hitMarker"></div>
+
+  <div id="radarWrap">
+    <div id="radarFrame"><canvas id="radarCanvas" width="150" height="150"></canvas></div>
+    <div class="vital-bars">
+      <div class="vbar"><div id="hpFill" class="vbar-fill"></div></div>
+      <div class="vbar"><div id="armorFill" class="vbar-fill"></div></div>
+    </div>
+  </div>
+
+  <div id="topRightHud">
+    <div id="cashDisplay">$1,200</div>
+    <div id="weaponReadout">
+      <span id="wepNameHud">M9 리버티</span>
+      <span id="ammoText">15 / 120</span>
+    </div>
+    <div id="reloadTrack"><div id="reloadFill"></div></div>
+    <div id="wantedStars">
+      <span class="star">★</span><span class="star">★</span><span class="star">★</span><span class="star">★</span><span class="star">★</span>
+    </div>
+    <div id="missionBadge"></div>
+  </div>
+
+  <div id="speedoHud">
+    <div style="display:flex;align-items:baseline;gap:6px;">
+      <span id="speedVal">0</span><span id="speedUnit">KM/H</span>
+    </div>
+    <div id="vehNameHud">인페르누스 GT</div>
+    <div id="vehHpTrack"><div id="vehHpFill"></div></div>
+  </div>
+
+  <div id="districtBanner">
+    <div id="distName">시프트 시티 다운타운</div>
+    <div id="distSub">THEFT CITY, CALIFORNIA</div>
+  </div>
+
+  <div id="trespassAlert">
+    <div id="trespassTitle">⚠️ 출입 금지 구역!</div>
+    <div id="trespassBarTrack"><div id="trespassBarFill"></div></div>
+  </div>
+
+  <div id="promptBar"></div>
+</div>
+<div id="toastStack"></div>
+
+<!-- GTA V RADIAL WEAPON WHEEL (Hold Tab) -->
+<div id="weaponWheel">
+  <div class="wheel-box">
+    <svg id="wheelSvg" viewBox="0 0 440 440"></svg>
+    <div class="wheel-center">
+      <div id="wheelWepName">M9 리버티</div>
+      <div id="wheelWepSub">권총 1 · 9mm</div>
+      <div class="wheel-sub-nav">
+        <button id="wheelPrev" class="wheel-nav-btn">◀</button>
+        <span id="wheelAmmo">15 / 120</span>
+        <button id="wheelNext" class="wheel-nav-btn">▶</button>
+      </div>
+      <div class="wheel-stats">
+        <div class="wstat-row"><span>데미지</span><div class="wstat-bar"><div id="stDmg" class="wstat-fill"></div></div></div>
+        <div class="wstat-row"><span>연사력</span><div class="wstat-bar"><div id="stRate" class="wstat-fill"></div></div></div>
+        <div class="wstat-row"><span>명중률</span><div class="wstat-bar"><div id="stAcc" class="wstat-fill"></div></div></div>
+        <div class="wstat-row"><span>사거리</span><div class="wstat-bar"><div id="stRange" class="wstat-fill"></div></div></div>
+      </div>
+    </div>
+    <div class="wheel-footer-tip">마우스 이동: 카테고리 · 휠 / Q·E / ◀▶: 세부 무기 · Tab 떼기: 장착</div>
+  </div>
+</div>
+
+<!-- SHOP MODAL (AMMU-NATION 15 WEAPONS + SUNSET AUTO 11 VEHICLES + QUICK TRAVEL) -->
+<div id="shopModal" class="modal-backdrop">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2 id="shopHeaderTitle">AMMU-NATION & SUNSET AUTO</h2>
+      <div style="display:flex;align-items:center;gap:14px;">
+        <span id="shopCashBadge" style="font-weight:900;color:#4ade80;font-size:16px;">$1,200</span>
+        <button class="modal-close" data-close>✕</button>
+      </div>
+    </div>
+    <div class="shop-tabs">
+      <button class="shop-tab active" data-tab="guns">🔫 총포상 (15종 무기)</button>
+      <button class="shop-tab" data-tab="vehicles">🏎️ 차량 대리점 (11종)</button>
+      <button class="shop-tab" data-tab="quick">🌴 시프트 시티 / 미션</button>
+    </div>
+    <div id="shopBody" class="modal-body"></div>
+  </div>
+</div>
+
+<!-- GRAPHICS & CONTROLS SETTINGS MODAL -->
+<div id="settingsModal" class="modal-backdrop">
+  <div class="modal-card compact">
+    <div class="modal-head">
+      <h2>⚙️ 그래픽 & 조작 설정</h2>
+      <button class="modal-close" data-close>✕</button>
+    </div>
+    <div id="settingsBody" class="modal-body"></div>
+  </div>
+</div>
+
+<!-- PAUSE MODAL (Esc) -->
+<div id="pauseModal" class="modal-backdrop">
+  <div class="modal-card compact">
+    <div class="modal-head">
+      <h2>THEFT CITY — 일시정지</h2>
+      <button class="modal-close" data-close>✕</button>
+    </div>
+    <div class="modal-body" style="display:flex;flex-direction:column;gap:10px;">
+      <button id="btnResume" class="gta-btn primary" style="width:100%;">게임 계속하기</button>
+      <button id="btnPauseShop" class="gta-btn secondary" style="width:100%;">🔫 총포상 / 차량 대리점 열기 [B]</button>
+      <button id="btnPauseSettings" class="gta-btn secondary" style="width:100%;">⚙️ 그래픽 & 조작 설정</button>
+      <button id="btnPauseTime" class="gta-btn secondary" style="width:100%;">☀️ 시간대 변경 (낮 / 선셋 / 야경)</button>
+      <button id="btnPauseExit" class="gta-btn danger" style="width:100%;">타이틀 / 게임 종료</button>
+    </div>
+  </div>
+</div>
+
+<!-- EXIT SCREEN MODAL -->
+<div id="exitModal" class="modal-backdrop">
+  <div class="modal-card compact" style="text-align:center;">
+    <div class="modal-head">
+      <h2>THEFT CITY 종료</h2>
+    </div>
+    <div class="modal-body" style="padding:28px 22px;">
+      <p style="margin:0 0 18px;font-size:15px;color:#cbd5e1;line-height:1.6;">
+        THEFT CITY를 플레이해 주셔서 감사합니다.<br />브라우저 탭을 닫거나 아래 버튼으로 타이틀 화면으로 돌아갈 수 있습니다.
+      </p>
+      <button id="btnReturnTitle" class="gta-btn primary">타이틀 화면으로 돌아가기</button>
+    </div>
+  </div>
+</div>
+
+<!-- WASTED / BUSTED OVERLAY -->
+<div id="wastedOverlay">
+  <div id="wastedTitle">WASTED</div>
+  <div id="wastedSub">세인트 베이 병원으로 이송 중...</div>
+</div>
+
+<!-- __BUNDLE_SCRIPT__ -->
+</body>
+</html>
