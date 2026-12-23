@@ -1,7 +1,10 @@
-import { paintTitleArtwork } from './textures.js';
+
 import { WEAPON_CATEGORIES } from './combat.js';
 import { VEHICLE_SPECS, VEHICLE_ORDER } from './models.js';
-import { LANDMARKS, ROAD_PATHS, RESTRICTED_ZONES, OCEAN_Y, getTerrainHeight } from './terrain.js';
+import {
+  WORLD_HALF, LANDMARKS, ROAD_PATHS, RESTRICTED_ZONES, OCEAN_Y,
+  getTerrainHeight, getBeachFactor, getTerrainNoise,
+} from './terrain.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -61,45 +64,158 @@ export function createUI(state, cb) {
   let activeShopTab = 'guns';
   let bannerTimer = 0;
 
-  // Pre-render static California Island Mini-Map background once for blazing 60fps radar!
-  const mapBgSize = 240;
+  // Pre-render aerial satellite-grade California Island Map & Radar background once
+  const mapBgSize = 1024;
   const mapBg = document.createElement('canvas');
   mapBg.width = mapBgSize;
   mapBg.height = mapBgSize;
   const mctx = mapBg.getContext('2d');
-  const MAP_SPAN = 420; // covers -420..+420
+  const MAP_SPAN = WORLD_HALF;
   {
     const img = mctx.createImageData(mapBgSize, mapBgSize);
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const lerp = (a, b, t) => a + (b - a) * t;
+    const ss = (e0, e1, v) => { const t = clamp((v - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); };
     for (let py = 0; py < mapBgSize; py++) {
+      const wz = ((py / mapBgSize) * 2 - 1) * MAP_SPAN;
       for (let px = 0; px < mapBgSize; px++) {
         const wx = ((px / mapBgSize) * 2 - 1) * MAP_SPAN;
-        const wz = ((py / mapBgSize) * 2 - 1) * MAP_SPAN;
         const h = getTerrainHeight(wx, wz);
-        let r = 14, g = 79, b = 120; // Pacific Ocean
-        if (h > OCEAN_Y + 0.1) {
-          if (h < 2.2) { r = 212; g = 186; b = 132; }       // Beach sand
-          else if (h > 44) { r = 124; g = 132; b = 114; }   // Mount Theft rocky peak
-          else if (h > 18) { r = 112; g = 126; b = 74; }    // Foothills
-          else { r = 74; g = 126; b = 68; }                 // Downtown / Suburbs green
+        let r, g, b;
+        if (h <= OCEAN_Y + 0.05) {
+          const d = Math.max(0, -h);
+          const tMid = ss(0.35, 3.8, d);
+          const tDeep = ss(3.0, 11.5, d);
+          r = lerp(lerp(52, 16, tMid), 8, tDeep);
+          g = lerp(lerp(168, 86, tMid), 36, tDeep);
+          b = lerp(lerp(172, 116, tMid), 62, tDeep);
+          const n = getTerrainNoise(wx * 2.1, wz * 2.1);
+          const surf = ss(1.35, 0.04, d) * (0.55 + 0.45 * Math.sin(d * 6.0 + n * 4.5));
+          const fm = clamp(surf * 0.72, 0, 0.85);
+          r = lerp(r, 232, fm); g = lerp(g, 245, fm); b = lerp(b, 249, fm);
+        } else {
+          const hR = getTerrainHeight(wx + 4, wz), hL = getTerrainHeight(wx - 4, wz);
+          const hD = getTerrainHeight(wx, wz + 4), hU = getTerrainHeight(wx, wz - 4);
+          const gx = (hR - hL) * 0.125, gz = (hD - hU) * 0.125;
+          const slope = Math.hypot(gx, gz);
+          const beach = getBeachFactor(wx, wz);
+          const n = getTerrainNoise(wx, wz);
+          const gully = ss(0.18, 2.2, (hR + hL + hD + hU) * 0.25 - h) * ss(12, 60, h);
+          const tHill = ss(4, 52, h) * clamp(0.5 - n * 0.45, 0, 1);
+          const tChap = ss(18, 175, h) * clamp(0.45 + n * 0.65, 0, 1);
+          const tRidge = ss(230, 500, h) * 0.65;
+          r = lerp(lerp(lerp(92, 68, tHill), 152, tChap), 170, tRidge);
+          g = lerp(lerp(lerp(124, 92, tHill), 138, tChap), 148, tRidge);
+          b = lerp(lerp(lerp(68, 50, tHill), 92, tChap), 104, tRidge);
+          // Lush dark Catalina oak/pine canopy in mountain gullies
+          r = lerp(r, 52, gully * 0.65); g = lerp(g, 78, gully * 0.65); b = lerp(b, 42, gully * 0.65);
+          // Rocky cliff faces
+          const rockAmt = ss(0.4, 0.92, slope);
+          const darkRock = ss(0.85, 1.75, slope);
+          r = lerp(r, lerp(128, 94, darkRock), rockAmt);
+          g = lerp(g, lerp(120, 88, darkRock), rockAmt);
+          b = lerp(b, lerp(108, 80, darkRock), rockAmt);
+          // Golden California beaches
+          const sandAmt = ss(2.8 + beach * 1.4, 0.35, h) * lerp(0.32, 1.0, beach) * (1 - rockAmt * 0.85);
+          const dryT = ss(0.1, 1.0, h);
+          r = lerp(r, lerp(176, 228, dryT), sandAmt);
+          g = lerp(g, lerp(152, 208, dryT), sandAmt);
+          b = lerp(b, lerp(112, 164, dryT), sandAmt);
+          // NW directional hillshading for crisp mountain relief
+          const nl = Math.hypot(-gx, 1, -gz);
+          const ndl = clamp((-gx * -0.58 + 0.62 - gz * -0.52) / nl, 0.25, 1.25);
+          const shade = (0.46 + 0.7 * ndl) * clamp(1 - gully * 0.14, 0.84, 1.04);
+          r *= shade; g *= shade; b *= shade;
         }
         const i = (py * mapBgSize + px) * 4;
-        img.data[i] = r; img.data[i + 1] = g; img.data[i + 2] = b; img.data[i + 3] = 255;
+        img.data[i] = clamp(Math.round(r), 0, 255);
+        img.data[i + 1] = clamp(Math.round(g), 0, 255);
+        img.data[i + 2] = clamp(Math.round(b), 0, 255);
+        img.data[i + 3] = 255;
       }
     }
     mctx.putImageData(img, 0, 0);
 
     // Draw Roads onto static radar backdrop
     const toPx = (v) => ((v / MAP_SPAN) * 0.5 + 0.5) * mapBgSize;
-    for (const path of ROAD_PATHS) {
-      mctx.strokeStyle = path.type === 'dirt' ? '#a68256' : '#334155';
-      mctx.lineWidth = path.type === 'dirt' ? 2.2 : 3.2;
-      mctx.lineCap = 'round';
+    for(const {x,z,w,h} of cb.footprints){
+      mctx.fillStyle='#d3bd9b';
+      mctx.fillRect(toPx(x-w/2),toPx(z-h/2),w*mapBgSize/4000,h*mapBgSize/4000);
+    }
+    const pxScale = mapBgSize / 4000;
+    for(let x=675;x<1380;x+=120)for(const z of [-1200,-782,-515]){
+      mctx.fillStyle=['#79874c','#d8af6c','#6b913e'][Math.abs(x+z)%3];
+      mctx.fillRect(toPx(x-42),toPx(z-71),84*pxScale,142*pxScale);
+    }
+    mctx.fillStyle='#a7abb0';mctx.fillRect(toPx(1508),toPx(-370),44*pxScale,740*pxScale);
+    const HW_MAP_IDS = new Set(['pacific','valley','west_coast_hwy','cliff_drive','west_link2','south','shore','west_beach','east_link']);
+    const MT_MAP_IDS = new Set(['ridge','summit_link','point','serpentine']);
+    const tracePath = (path) => {
       mctx.beginPath();
       path.pts.forEach(([x, z], idx) => {
         if (idx === 0) mctx.moveTo(toPx(x), toPx(z));
         else mctx.lineTo(toPx(x), toPx(z));
       });
+    };
+    mctx.lineCap = 'round';
+    mctx.lineJoin = 'round';
+    // Pass 1: Sidewalk casing halo for urban & boulevard streets
+    for (const path of ROAD_PATHS) {
+      if (path.type === 'dirt' || path.id.startsWith('fields') || MT_MAP_IDS.has(path.id) || path.id === 'quay' || path.id === 'service') continue;
+      mctx.strokeStyle = '#d9d2c3';
+      mctx.lineWidth = (path.width + 5.6) * pxScale;
+      tracePath(path);
       mctx.stroke();
+    }
+    // Pass 2: Dark asphalt road edge casing & boardwalk strip
+    for (const path of ROAD_PATHS) {
+      if (path.type === 'dirt') continue;
+      if (path.id === 'west_beach' || path.id === 'shore') {
+        mctx.strokeStyle = '#c7a477';
+        mctx.lineWidth = (path.width + 4.0) * pxScale;
+        tracePath(path);
+        mctx.stroke();
+      }
+      mctx.strokeStyle = '#3c434d';
+      mctx.lineWidth = (path.width + 1.4) * pxScale;
+      tracePath(path);
+      mctx.stroke();
+    }
+    // Pass 3: Layered road fills by class
+    for (const path of ROAD_PATHS) {
+      if (path.type === 'dirt') {
+        mctx.save();
+        mctx.setLineDash([4, 3]);
+        mctx.strokeStyle = '#a68256';
+        mctx.lineWidth = Math.max(1.2, path.width * pxScale);
+        tracePath(path);
+        mctx.stroke();
+        mctx.restore();
+      } else if (HW_MAP_IDS.has(path.id)) {
+        mctx.strokeStyle = '#f08c4b';
+        mctx.lineWidth = Math.max(1.5, path.width * pxScale);
+        tracePath(path);
+        mctx.stroke();
+        mctx.strokeStyle = '#ffe6b8';
+        mctx.lineWidth = Math.max(0.5, path.width * pxScale * 0.22);
+        tracePath(path);
+        mctx.stroke();
+      } else if (MT_MAP_IDS.has(path.id)) {
+        mctx.strokeStyle = '#c8c2b4';
+        mctx.lineWidth = Math.max(1.2, path.width * pxScale);
+        tracePath(path);
+        mctx.stroke();
+      } else if (path.width >= 11.5) {
+        mctx.strokeStyle = '#f2c572';
+        mctx.lineWidth = Math.max(1.4, path.width * pxScale);
+        tracePath(path);
+        mctx.stroke();
+      } else {
+        mctx.strokeStyle = '#e4e7e2';
+        mctx.lineWidth = Math.max(1.0, path.width * pxScale);
+        tracePath(path);
+        mctx.stroke();
+      }
     }
 
     // Draw Restricted Zones (red tinted boxes!)
@@ -277,12 +393,14 @@ export function createUI(state, cb) {
         btn.onclick = () => { cb.onBuyVehicle(btn.dataset.buyVeh); renderShop(); };
       });
     } else {
-      $('shopHeaderTitle').textContent = '시프트 시티 빠른 이동 · 미션 · 테스트';
+      $('shopHeaderTitle').textContent = 'BIG ECHO ISLAND · 빠른 이동';
       const tpList = [
-        ['safehouse', '🏠 시프트 빌라 (안전가옥)'],
+        ...['port','beachWest','lake','crest','east','works','wharf','plaza','cape','airfield','farms','laguna','point'].map(k=>[k,LANDMARKS[k].name]),
+        ['safehouse', '🏠 내 집 · 카사 델 솔'],
         ['gunShop', '🔫 AMMU-NATION 총포상'],
         ['carDealer', '🏎️ SUNSET AUTO 대리점'],
         ['bank', '💰 시프트 중앙은행'],
+        ['westhaven', '🌴 웨스트헤이븐 광장'],
         ['marina', '⛵ 산타 크루즈 마리나 (보트)'],
         ['summit', '⛰️ 마운트 시프트 정상 (72m)'],
         ['signHill', '🌴 바인우드 힐 THEFT CITY 사인'],
@@ -291,6 +409,11 @@ export function createUI(state, cb) {
       ];
       shopBody.innerHTML = `
         <div class="set-group">
+          <div id="atlas" style="position:relative;width:min(100%,66vh);margin:auto;aspect-ratio:1;overflow:hidden;border-radius:14px;background:#0e4f78">
+            <span style="position:absolute;right:14px;top:14px;font:bold 12px monospace;color:white">N ↑ &nbsp; 4 × 4 KM</span>
+            <span style="position:absolute;left:5%;bottom:6%;border-bottom:3px solid white;width:12.5%;color:white;font:12px monospace">500 m</span>
+          </div>
+          <p style="text-align:center;color:#b3dbea">노란 점은 현재 위치예요. 지명을 누르면 이동합니다.</p>
           <h3>미션 & 시간대</h3>
           <div class="supply-bar">
             <button class="supply-btn" id="qMission">📦 특급 배송 미션 시작 (+$320~$750)</button>
@@ -312,6 +435,24 @@ export function createUI(state, cb) {
           </div>
         </div>
       `;
+      const atlas=$('atlas');
+      mapBg.style.cssText='display:block;width:100%;height:100%';
+      atlas.prepend(mapBg);
+      const pct=v=>50+50*v/MAP_SPAN;
+      for(const [key,label] of Object.entries({cape:'노스 코브',crest:'힐크레스트',airfield:'빅 에코 공항',westhaven:'웨스트사이드',east:'이스트사이드',safehouse:'다운타운',port:'하버',lake:'레이크 파크',farms:'팜 밸리',works:'산업 지구',point:'사우스 포인트'})){
+        const {x,z}=LANDMARKS[key];
+        const btn=document.createElement('button');
+        btn.textContent=label;
+        btn.dataset.tp=key;
+        btn.style.cssText='position:absolute;white-space:nowrap;cursor:pointer;background:#09223cd9;color:white;border:1px solid #fff5;border-radius:6px;font:bold 11px sans-serif;padding:3px 4px;transform:translate(-50%,-50%)';
+        btn.style.left=Math.max(14,Math.min(86,pct(x)+(key==='westhaven'?-8:0)))+'%';
+        btn.style.top=(pct(z)+({airfield:-7,east:4,westhaven:-6,safehouse:-3,point:-2}[key]||0))+'%';
+        atlas.append(btn);
+      }
+      const dot=document.createElement('span');
+      dot.style.cssText='position:absolute;pointer-events:none;background:#ffd34d;border:2px solid white;border-radius:50%;width:11px;height:11px;transform:translate(-50%,-50%);box-shadow:0 1px 6px #000';
+      dot.style.left=pct(state.player.x)+'%'; dot.style.top=pct(state.player.z)+'%';
+      atlas.append(dot);
       $('qMission').onclick = () => cb.onStartMission();
       $('qTime').onclick = () => cb.onCycleTime();
       $('cCash').onclick = () => { cb.onCheatCash(); renderShop(); };
@@ -350,13 +491,14 @@ export function createUI(state, cb) {
         </div>
         <div class="set-row">
           <span>마우스 감도</span>
-          <div class="set-slider"><input type="range" id="slSens" min="0.4" max="2.2" step="0.1" value="${s.sens}" /><span id="valSens">${s.sens.toFixed(1)}x</span></div>
+          <div class="set-slider"><input type="range" id="slSens" min="0.4" max="3.5" step="0.1" value="${s.sens}" /><span id="valSens">${s.sens.toFixed(1)}x</span></div>
         </div>
         <div class="set-row">
           <span>마스터 음량</span>
           <div class="set-slider"><input type="range" id="slVol" min="0" max="1" step="0.05" value="${s.volume}" /><span id="valVol">${Math.round(s.volume * 100)}%</span></div>
         </div>
-        <div class="set-row"><span>시점 조작 모드</span>${mkSeg('lookMode', [['auto', '포인터락+호버'], ['lock', '포인터락 전용']])}</div>
+        <div class="set-row"><span>운전석 시점</span><span>I / K 상하 · J / L 좌우 · U 초기화</span></div>
+        <div class="set-row">게임 중 마우스 자동 고정 · Esc로 해제</div>
       </div>
       <div style="display:flex;justify-content:space-between;gap:10px;margin-top:8px;">
         <button id="btnResetSet" class="gta-btn secondary" style="min-width:120px;padding:10px 16px;font-size:13.5px;">기본값 복원</button>
@@ -377,7 +519,7 @@ export function createUI(state, cb) {
     $('slSens').oninput = (e) => { const v = parseFloat(e.target.value); $('valSens').textContent = `${v.toFixed(1)}x`; cb.onApplySettings({ sens: v }); };
     $('slVol').oninput = (e) => { const v = parseFloat(e.target.value); $('valVol').textContent = `${Math.round(v * 100)}%`; cb.onApplySettings({ volume: v }); };
     $('btnResetSet').onclick = () => { cb.onResetSettings(); renderSettings(); };
-    $('btnCloseSet').onclick = () => { settingsModal.style.display = 'none'; if (state.started && !state.paused) cb.onResumeGame(); };
+    $('btnCloseSet').onclick = () => { settingsModal.style.display = 'none'; if (state.started) cb.onResumeGame(); };
   }
 
   // =========================================================================
@@ -490,6 +632,7 @@ export function createUI(state, cb) {
       [LANDMARKS.carDealer, '#22d3ee', 'C'],
       [LANDMARKS.bank,      '#facc15', 'B'],
       [LANDMARKS.garage,    '#60a5fa', 'P'],
+      [LANDMARKS.westhaven, '#79f1d3', 'W'],
       [LANDMARKS.marina,    '#7dd3fc', '⚓'],
       [LANDMARKS.summit,    '#e2e8f0', '⛰'],
     ];
@@ -522,7 +665,7 @@ export function createUI(state, cb) {
 
     // Hostile NPCs / Active Cops ONLY (no cluttering peaceful civilians!)
     for (const n of entities.npcs) {
-      if (n.dead) continue;
+      if (n.dead || n.ride) continue;
       const isThreat = n.hostile || (n.isCop && state.wanted >= 1);
       if (!isThreat) continue;
       const rx = (n.x - p.x) * scale, rz = (n.z - p.z) * scale;
@@ -592,6 +735,8 @@ export function createUI(state, cb) {
     // On-Demand Wanted Stars (hidden at 0!)
     if (state.wanted > 0) {
       wantedStars.style.display = 'flex';
+      wantedStars.dataset.status = state.policeSpotted ? (state.wanted===1?'체포 시도':'추격 중') :
+        '주변 수색  '+Math.ceil(state.wantedDecayTimer)+'초';
       wantedStars.classList.toggle('pulse', state.policeSpotted);
       starEls.forEach((s, i) => s.classList.toggle('lit', i < state.wanted));
     } else {
@@ -612,7 +757,7 @@ export function createUI(state, cb) {
       const kmh = Math.round(Math.abs(p.vehicle.speed) * 3.6);
       speedVal.textContent = kmh;
       speedVal.style.color = p.vehicle.boost ? '#facc15' : '#f8fafc';
-      vehNameHud.textContent = p.vehicle.spec.label;
+      vehNameHud.textContent = p.vehicle.burning ? "화재 · "+Math.ceil(p.vehicle.burnTimer)+"초" : (p.vehicle.airborne?"공중 · ":"") + Math.ceil(p.vehicle.hp/p.vehicle.maxHp*100)+"% · "+ (p.vehicle.speed < -0.1 ? 'R  ·  ' : '') + p.vehicle.spec.label;
       const vPct = Math.max(0, (p.vehicle.hp / p.vehicle.maxHp) * 100);
       vehHpFill.style.width = `${vPct}%`;
       vehHpFill.style.background = vPct < 30 ? '#ef4444' : vPct < 60 ? '#facc15' : '#4ade80';
@@ -633,13 +778,19 @@ export function createUI(state, cb) {
     // Restricted Zone Trespass Alert
     if (state.trespassZone) {
       trespassAlert.style.display = 'flex';
-      const rem = Math.max(0, state.trespassZone.warnSec - state.trespassTimer);
-      if (rem > 0) {
-        trespassTitle.textContent = `⚠️ ${state.trespassZone.name} — ${rem.toFixed(1)}초 내 이탈하세요!`;
-        trespassBarFill.style.width = `${(state.trespassTimer / state.trespassZone.warnSec) * 100}%`;
+      if(state.trespassZone.visualOnly) {
+        const alert=state.gangAlert || 0;
+        trespassTitle.textContent=alert>=1 ? '카르텔 부두 · 발각됨' : alert>0 ? '카르텔 부두 · 경비원이 주시 중' : '카르텔 부두 · 미발각';
+        trespassBarFill.style.width=Math.round(alert*100)+'%';
       } else {
-        trespassTitle.textContent = `🚨 ${state.trespassZone.name} — 경비 병력 교전 중!`;
-        trespassBarFill.style.width = '100%';
+        const rem = Math.max(0, state.trespassZone.warnSec - state.trespassTimer);
+        if (rem > 0) {
+          trespassTitle.textContent = `⚠️ ${state.trespassZone.name} — ${rem.toFixed(1)}초 내 이탈하세요!`;
+          trespassBarFill.style.width = `${(state.trespassTimer / state.trespassZone.warnSec) * 100}%`;
+        } else {
+          trespassTitle.textContent = `🚨 ${state.trespassZone.name} — 경비 병력 교전 중!`;
+          trespassBarFill.style.width = '100%';
+        }
       }
     } else {
       trespassAlert.style.display = 'none';
@@ -667,7 +818,7 @@ export function createUI(state, cb) {
   }
 
   return {
-    initTitleArt: () => paintTitleArtwork($('titleArtCanvas')),
+
     isModalOpen,
     openShop,
     closeAllModals,

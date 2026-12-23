@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node build.mjs"
+    "test": "node --test test/*.test.mjs",
+    "build": "node build.mjs",
+    "simulate": "node test/simulation.mjs"
   },
   "dependencies": {
     "esbuild": "^0.28.2",

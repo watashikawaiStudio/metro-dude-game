@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 const darkMetalMat = new THREE.MeshStandardMaterial({ color: 0x202630, roughness: 0.38, metalness: 0.72 });
 const gunmetalMat = new THREE.MeshStandardMaterial({ color: 0x353e4a, roughness: 0.28, metalness: 0.84, envMapIntensity: 1.25 });
@@ -38,7 +39,7 @@ function setShadow(obj, cast = true, recv = true) {
 export const VEHICLE_SPECS = {
   sedan:  { label: '로스 세단',       desc: '밸런스 좋은 캘리포니아 4도어 세단',       price: 450,  color: 0x2f7d6e, w: 2.04, h: 1.48, l: 4.58, maxSpd: 35, accel: 28, mass: 1.12, grip: 1.0,  eyeY: 1.24, eyeZ: 0.05 },
   taxi:   { label: '시프트 옐로우 캡', desc: '시프트 시티 도심 옐로우 택시',             price: 550,  color: 0xf7be16, w: 2.06, h: 1.52, l: 4.55, maxSpd: 34, accel: 28, mass: 1.12, grip: 1.0,  eyeY: 1.26, eyeZ: 0.05 },
-  sport:  { label: '인페르누스 GT',    desc: '최고속도 210km/h 캘리포니아 슈퍼카',       price: 3200, color: 0xd91f26, w: 2.18, h: 1.20, l: 4.72, maxSpd: 56, accel: 46, mass: 0.96, grip: 1.22, eyeY: 1.04, eyeZ: -0.04, isSport: true },
+  sport:  { label: '인페르누스 GT',    desc: '캘리포니아 고성능 슈퍼카',       price: 3200, color: 0xd91f26, w: 2.18, h: 1.20, l: 4.72, maxSpd: 56, accel: 46, mass: 0.96, grip: 1.22, eyeY: 1.04, eyeZ: -0.04, isSport: true },
   muscle: { label: '세이버 V8 머슬',   desc: '슈퍼차저 V8 드리프트 머슬카',              price: 1800, color: 0x1d6ed6, w: 2.14, h: 1.38, l: 4.82, maxSpd: 46, accel: 38, mass: 1.18, grip: 0.94, eyeY: 1.18, eyeZ: -0.02 },
   suv:    { label: '산체스 4x4 레인저', desc: '마운트 시프트 등반 최적화 오프로드 SUV',   price: 1500, color: 0xc2410c, w: 2.24, h: 1.96, l: 4.86, maxSpd: 38, accel: 32, mass: 1.55, grip: 1.16, eyeY: 1.56, eyeZ: 0.12, isOffroad: true, isSuv: true },
   moto:   { label: 'PCJ-600 바이크',   desc: '날렵한 코너링·산악 주행 스포츠 바이크',    price: 950,  color: 0xe11d48, w: 0.88, h: 1.18, l: 2.38, maxSpd: 52, accel: 48, mass: 0.45, grip: 1.28, eyeY: 1.34, eyeZ: -0.10, isMoto: true, isOffroad: true },
@@ -50,6 +51,35 @@ export const VEHICLE_SPECS = {
 };
 
 export const VEHICLE_ORDER = ['sedan', 'taxi', 'moto', 'buggy', 'suv', 'muscle', 'sport', 'van', 'police', 'swat', 'boat'];
+
+// Merge only rigid, opaque trim. Hinges, lights and wheels remain independent.
+function batchTrim(body) {
+  const materials=new Map();
+  for(const part of body.children) {
+    if(!part.isMesh || part.material.transparent) continue;
+    if(!materials.has(part.material)) materials.set(part.material,[]);
+    materials.get(part.material).push(part);
+  }
+  for(const [material,parts] of materials) {
+    if(parts.length<2) continue;
+    const geos=parts.map(part=>{
+      part.updateMatrix();
+      return part.geometry.applyMatrix4(part.matrix);
+    });
+    body.remove(...parts);
+    body.add(new THREE.Mesh(mergeGeometries(geos),material));
+  }
+}
+
+function taperedBox(width,height,length,topWidth,topLength) {
+  const geo=new THREE.BoxGeometry(width,height,length);
+  const pos=geo.attributes.position;
+  for(let i=0;i<pos.count;i++) {
+    if(pos.getY(i)>0) pos.setXYZ(i,pos.getX(i)*topWidth,pos.getY(i),pos.getZ(i)*topLength);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
 
 export function createVehicleMesh(typeKey) {
   const sp = VEHICLE_SPECS[typeKey] || VEHICLE_SPECS.sedan;
@@ -67,6 +97,7 @@ export function createVehicleMesh(typeKey) {
   const brakeMat = new THREE.MeshStandardMaterial({ color: 0xc21d1d, emissive: 0xff1616, emissiveIntensity: 0.72, roughness: 0.18 });
   const brakeLights = [];
   const wheels = [];
+  const doors = [];
   let lightbarRed = null, lightbarBlue = null, redMat = null, blueMat = null;
 
   // -----------------------------------------------------------------------
@@ -150,7 +181,7 @@ export function createVehicleMesh(typeKey) {
       wheels.push({ steerPivot, spinGroup, isFront });
     }
     setShadow(root, true, true);
-    return { root, body, wheels, paintMat, brakeMat, brakeLights, lightbarRed, lightbarBlue, redMat, blueMat };
+    return { root, body, wheels, doors, paintMat, brakeMat, brakeLights, lightbarRed, lightbarBlue, redMat, blueMat };
   }
 
   // -----------------------------------------------------------------------
@@ -224,7 +255,7 @@ export function createVehicleMesh(typeKey) {
     body.add(portL, stbdL);
 
     setShadow(root, true, true);
-    return { root, body, wheels, paintMat, brakeMat, brakeLights, lightbarRed, lightbarBlue, redMat, blueMat };
+    return { root, body, wheels, doors, paintMat, brakeMat, brakeLights, lightbarRed, lightbarBlue, redMat, blueMat };
   }
 
   // -----------------------------------------------------------------------
@@ -286,7 +317,7 @@ export function createVehicleMesh(typeKey) {
     // ---------------------------------------------------------------------
     const lift = sp.isSuv ? 0.18 : 0;
     const chassisH = sp.isSport ? 0.48 : sp.isSuv ? 0.62 : 0.56;
-    const chassis = new THREE.Mesh(new THREE.BoxGeometry(sp.w, chassisH, sp.l), paintMat);
+    const chassis = new THREE.Mesh(taperedBox(sp.w,chassisH,sp.l,sp.isSport?0.94:0.985,0.984),paintMat);
     chassis.position.y = (sp.isSport ? 0.56 : 0.62) + lift;
     body.add(chassis);
 
@@ -343,31 +374,32 @@ export function createVehicleMesh(typeKey) {
       cabY = 1.56; cabH = 1.32; cabL = sp.l * 0.82; cabZ = -0.22;
     }
 
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(sp.w * 0.86, cabH, cabL), cabMat);
-    cabin.position.set(0, cabY, cabZ);
+    const taper=sp.isSport?0.57:sp.isSwat || sp.isVan?0.94:sp.isSuv?0.86:0.72;
+    const long=cabL*(sp.isSport?1.32:sp.isSwat || sp.isVan?1:1.12);
+    const cabin = new THREE.Mesh(taperedBox(sp.w*0.89,cabH,long,0.85,taper),cabMat);
+    cabin.position.set(0,cabY,cabZ);
     body.add(cabin);
-
-    const roofCap = new THREE.Mesh(new THREE.BoxGeometry(sp.w * 0.78, 0.07, cabL * 0.88), cabMat);
-    roofCap.position.set(0, cabY + cabH * 0.5 + 0.02, cabZ);
+    const roofCap = new THREE.Mesh(taperedBox(sp.w*0.77,0.075,long*taper,0.93,0.91),cabMat);
+    roofCap.position.set(0,cabY+cabH*0.5+0.02,cabZ);
     body.add(roofCap);
-
-    const glass = new THREE.Mesh(new THREE.BoxGeometry(sp.w * 0.885, cabH * 0.62, cabL * 0.84), glassMat);
-    glass.position.set(0, cabY + (sp.isVan ? 0.16 : 0.05), sp.isVan ? cabZ + cabL * 0.08 : cabZ);
-    body.add(glass);
-
-    const ws = new THREE.Mesh(new THREE.PlaneGeometry(sp.w * 0.78, cabH * 0.92), glassMat);
-    ws.position.set(0, cabY + 0.02, cabZ + cabL * 0.5 + (sp.isSport ? 0.18 : 0.11));
-    ws.rotation.x = sp.isSport ? -0.78 : -0.45;
-    body.add(ws);
-
-    if (!sp.isVan && !sp.isSwat && !sp.isSuv) {
-      const rw = new THREE.Mesh(new THREE.PlaneGeometry(sp.w * 0.76, cabH * 0.88), glassMat);
-      rw.position.set(0, cabY + 0.02, cabZ - cabL * 0.5 - (sp.isSport ? 0.16 : 0.10));
-      rw.rotation.y = Math.PI;
-      rw.rotation.x = sp.isSport ? 0.72 : 0.42;
-      body.add(rw);
+    // Flush glazing follows the slant of the roof instead of detached planes.
+    const pane=new THREE.Mesh(taperedBox(sp.w*0.903,cabH,long+0.035,0.85,taper),glassMat);
+    pane.position.copy(cabin.position);
+    body.add(pane);
+    for(const side of [-1,1]) {
+      const pillar=new THREE.Mesh(new THREE.BoxGeometry(0.057,cabH*1.04,0.095),cabMat);
+      pillar.position.set(side*sp.w*0.417,cabY,cabZ-0.18);
+      pillar.rotation.z=side*Math.atan(0.067*sp.w/cabH);
+      body.add(pillar);
+      const stem=new THREE.Mesh(new THREE.BoxGeometry(0.36,0.055,0.08),darkMetalMat);
+      stem.position.set(side*sp.w*0.48,cabY-0.12,cabZ+cabL*0.28);
+      body.add(stem);
+      if(!sp.isPolice) {
+        const handle=new THREE.Mesh(new THREE.BoxGeometry(0.04,0.052,0.28),chromeMat);
+        handle.position.set(side*sp.w*0.5,0.72+lift,cabZ);
+        body.add(handle);
+      }
     }
-
     const bumperMat = sp.isSwat || sp.isSport || sp.isSuv ? darkMetalMat : chromeMat;
     const fb = new THREE.Mesh(new THREE.BoxGeometry(sp.w * 0.98, 0.22, 0.22), bumperMat);
     fb.position.set(0, 0.44 + lift, sp.l * 0.51);
@@ -426,14 +458,16 @@ export function createVehicleMesh(typeKey) {
       const intake = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.05, 0.48), darkMetalMat);
       intake.position.set(0, 0.86, sp.l * 0.24);
       body.add(intake);
-      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.03, sp.l * 0.96), new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.25 }));
-      stripe.position.set(0, 0.81, sp.l * 0.12);
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.03, sp.l * 0.27), new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.25 }));
+      stripe.position.set(0, 0.884, sp.l * 0.30);
+      stripe.rotation.x=0.11;
       body.add(stripe);
     } else if (typeKey === 'muscle') {
       const sMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.26 });
       for (const ox of [-0.26, 0.26]) {
-        const st = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.04, sp.l * 0.96), sMat);
-        st.position.set(ox, 0.92, 0);
+        const st = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.04, sp.l * 0.25), sMat);
+        st.position.set(ox, 0.976, sp.l*0.30);
+        st.rotation.x=0.06;
         body.add(st);
       }
       const scoop = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.26, 0.65), chromeMat);
@@ -464,6 +498,24 @@ export function createVehicleMesh(typeKey) {
         hatch.position.set(0, cabY + cabH * 0.5 + 0.08, -0.2);
         body.add(hatch);
       }
+      for (const side of [-1,1]) {
+        const pivot = new THREE.Group();
+        pivot.position.set(side*(sp.w/2+0.035),0,sp.isSwat?1.26:0.89);
+        const panel = new THREE.Mesh(new THREE.BoxGeometry(0.086,0.67,1.24),cabMat);
+        panel.position.set(0,0.68,-0.62);
+        const window = new THREE.Mesh(new THREE.BoxGeometry(0.055,sp.isSwat?0.92:0.43,1.18),glassMat);
+        window.position.set(0,sp.isSwat?1.47:1.23,-0.62);
+        const handle = new THREE.Mesh(new THREE.BoxGeometry(0.12,0.055,0.21),darkMetalMat);
+        handle.position.set(0,0.95,-1.02);
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.094,0.18,1.24),darkMetalMat);
+        stripe.position.set(0,0.68,-0.62);
+        const badge = new THREE.Mesh(new THREE.CylinderGeometry(0.14,0.14,0.11,6),gaugeGlowMat);
+        badge.rotation.z=Math.PI/2;
+        badge.position.set(0,0.68,-0.62);
+        pivot.add(panel,window,handle,stripe,badge);
+        body.add(pivot);
+        doors.push({side,pivot});
+      }
       const barBase = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.09, 0.34), darkMetalMat);
       barBase.position.set(0, cabY + cabH * 0.5 + 0.07, cabZ + 0.12);
       body.add(barBase);
@@ -478,6 +530,16 @@ export function createVehicleMesh(typeKey) {
     }
   }
 
+  if(!sp.isPolice) {
+    const pivot=new THREE.Group();
+    pivot.position.set(-sp.w/2-.025,0,sp.l*.18);
+    const panel=new THREE.Mesh(new THREE.BoxGeometry(.06,.55,1.15),paintMat);
+    panel.position.set(0,.65,-.57);
+    const glass=new THREE.Mesh(new THREE.BoxGeometry(.04,.35,1.12),glassMat);
+    glass.position.set(0,1.1,-.57);
+    pivot.add(panel,glass);body.add(pivot);doors.push({side:-1,pivot});
+  }
+  batchTrim(body);
   // 4 Rotating Wheels (for all 4-wheel cars, SUVs, vans, buggy, police, SWAT)
   const wheelR = sp.isSwat ? 0.50 : (sp.isSuv || sp.isBuggy) ? 0.45 : 0.37;
   const wheelW = sp.isSwat ? 0.36 : (sp.isSuv || sp.isBuggy) ? 0.33 : 0.29;
@@ -497,16 +559,16 @@ export function createVehicleMesh(typeKey) {
     const rim = new THREE.Mesh(new THREE.CylinderGeometry(wheelR * 0.62, wheelR * 0.62, wheelW + 0.03, 10), rimMat);
     rim.rotation.z = Math.PI * 0.5;
     spinGroup.add(rim);
-    const spokeA = new THREE.Mesh(new THREE.BoxGeometry(wheelW + 0.055, wheelR * 0.96, 0.07), darkMetalMat);
-    const spokeB = new THREE.Mesh(new THREE.BoxGeometry(wheelW + 0.055, 0.07, wheelR * 0.96), darkMetalMat);
-    spinGroup.add(spokeA, spokeB);
+    const spokes=Array.from({length:sp.isSport?5:3},(_,i)=>
+      new THREE.BoxGeometry(wheelW+0.055,wheelR*1.07,0.048).rotateX(i*Math.PI/(sp.isSport?5:3)));
+    spinGroup.add(new THREE.Mesh(mergeGeometries(spokes),darkMetalMat));
     steerPivot.add(spinGroup);
     root.add(steerPivot);
     wheels.push({ steerPivot, spinGroup, isFront });
   }
 
   setShadow(root, true, true);
-  return { root, body, wheels, paintMat, brakeMat, brakeLights, lightbarRed, lightbarBlue, redMat, blueMat };
+  return { root, body, wheels, doors, paintMat, brakeMat, brakeLights, lightbarRed, lightbarBlue, redMat, blueMat };
 }
 
 // =========================================================================
@@ -658,7 +720,11 @@ export function createCockpitMesh(typeKey, paintHex) {
     wheelGrp.add(topMark);
   }
   for (const s of [-1, 1]) {
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.042, 7, 6), skinMat);
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.048, 9, 7), skinMat);
+    const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.016,0.047,3,6),skinMat);
+    thumb.position.set(-s*0.028,0.02,0.018);
+    thumb.rotation.z=-s*0.35;
+    hand.add(thumb);
     hand.position.set(s * 0.160, 0.02, -0.015);
     wheelGrp.add(hand);
   }
@@ -824,6 +890,27 @@ export function createCharacterRig(role, textures, opts = {}) {
     }
   }
 
+  if (role === 'civilian') {
+    root.scale.setScalar(0.94+Math.random()*0.1);
+    if (Math.random()<0.34) {
+      const pack = new THREE.Mesh(new THREE.BoxGeometry(0.43,0.49,0.21),pantsMat);
+      pack.position.set(0,0.35,-0.22);
+      torso.add(pack);
+      for (const s of [-1,1]) {
+        const strap = new THREE.Mesh(new THREE.BoxGeometry(0.055,0.51,0.08),pantsMat);
+        strap.position.set(s*0.16,0.39,0.133);
+        torso.add(strap);
+      }
+    }
+    if (Math.random()<0.3) {
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.25,0.26,0.14,10),shirtMat);
+      cap.position.y=0.185;
+      const brim = new THREE.Mesh(new THREE.BoxGeometry(0.39,0.035,0.26),shirtMat);
+      brim.position.set(0,0.13,0.22);
+      head.add(cap,brim);
+    }
+  }
+
   const mkArm = (side) => {
     const piv = new THREE.Group();
     piv.position.set(side * 0.295, 0.51, 0);
@@ -849,15 +936,19 @@ export function createCharacterRig(role, textures, opts = {}) {
   const mkLeg = (side) => {
     const piv = new THREE.Group();
     piv.position.set(side * 0.135, 0.02, 0);
-    const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.104, 0.50, 2, 6), pantsMat);
-    leg.position.y = -0.32;
-    piv.add(leg);
+    const knee=new THREE.Group();
+    knee.position.y=-.37;
+    piv.add(knee);piv.userData.knee=knee;
+    for(const parent of [piv,knee]) {
+      const part=new THREE.Mesh(new THREE.CapsuleGeometry(.102,.195,2,6),pantsMat);
+      part.position.y=-.183;parent.add(part);
+    }
     const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.12, 0.31), shoeMat);
     shoe.position.set(0, -0.71, 0.055);
-    piv.add(shoe);
+    shoe.position.y+=.37;knee.add(shoe);
     const sole = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.045, 0.32), soleMat);
     sole.position.set(0, -0.78, 0.055);
-    piv.add(sole);
+    sole.position.y+=.37;knee.add(sole);
     pelvis.add(piv);
     return piv;
   };
@@ -865,13 +956,40 @@ export function createCharacterRig(role, textures, opts = {}) {
   const rightLeg = mkLeg(-1);
 
   setShadow(root, isPlayer, true);
-  return { root, pelvis, torso, head, leftArm, rightArm, leftLeg, rightLeg, weaponMount };
+  const phone=new THREE.Mesh(new THREE.BoxGeometry(.11,.185,.024),darkMetalMat);
+  const screen=new THREE.Mesh(new THREE.BoxGeometry(.095,.16,.01),gaugeGlowMat);
+  screen.position.z=-.015;phone.add(screen);phone.position.set(.01,-.55,.015);
+  phone.rotation.x=1.65;rightArm.add(phone);phone.visible=false;
+  return { root, phone, pelvis, torso, head, leftArm, rightArm, leftLeg, rightLeg, weaponMount };
 }
 
 export function poseCharacterRig(rig, moveState, phase, time, extra = {}) {
   const { aimPitch = 0, aim = false, rPitch = 0, rRoll = 0, seed = 0 } = extra;
   rig.head.rotation.set(0, 0, 0);
+  rig.phone.visible=false;
+  rig.pelvis.position.z=0;
+  for(const leg of [rig.leftLeg,rig.rightLeg]) leg.userData.knee.rotation.x=0;
 
+  rig.pelvis.rotation.set(0,0,0);
+  if(moveState==='shot'){
+    const {age,side,forward,zone,fall}=extra;
+    const u=Math.min(1,age/.38),pulse= Math.sin(u*Math.PI)*(1-u)*1.65;
+    const q=fall?Math.min(1,Math.max(0,(age-.06)/.58)):0;
+    const drop=q*q*(3-2*q),bend=zone==='limb'?.23:.075;
+    rig.pelvis.position.set(0,.79-.55*drop-bend*pulse,0);
+    rig.pelvis.rotation.order='YXZ';
+    rig.pelvis.rotation.y=Math.atan2(side,forward)*drop;
+    rig.pelvis.rotation.x=1.54*drop;
+    rig.torso.rotation.set(forward*pulse*.43,side*.19*pulse,-side*pulse*.39);
+    rig.head.rotation.x=forward*pulse*(zone==='head'?.49:.16);
+    rig.leftArm.rotation.set(-pulse*.86,0,.1+.42*drop+.18*pulse);
+    rig.rightArm.rotation.set(-pulse*.65,0,-.1-.29*drop-.2*pulse);
+    for(const [leg,sign] of [[rig.leftLeg,1],[rig.rightLeg,-1]]){
+      leg.rotation.set(-bend*2.6*pulse-.16*drop,0,sign*(.09*drop+.13*pulse));
+      leg.userData.knee.rotation.x=5*bend*pulse+.33*drop;
+    }
+    return;
+  }
   if (moveState === 'ragdoll') {
     const fl = Math.sin(time * 16 + seed) * 0.65;
     rig.pelvis.position.set(0, 0.32, 0);
@@ -887,7 +1005,7 @@ export function poseCharacterRig(rig, moveState, phase, time, extra = {}) {
   if (moveState === 'walk' || moveState === 'run') {
     const amp = moveState === 'run' ? 0.82 : 0.46;
     const s = Math.sin(phase) * amp;
-    rig.pelvis.position.y = 0.84 + Math.abs(Math.cos(phase)) * (moveState === 'run' ? 0.065 : 0.032);
+    rig.pelvis.position.y = 0.79 + Math.abs(Math.cos(phase)) * (moveState === 'run' ? 0.065 : 0.032);
     rig.torso.rotation.x = moveState === 'run' ? 0.14 : 0.05;
     rig.leftLeg.rotation.set(s, 0, 0);
     rig.rightLeg.rotation.set(-s, 0, 0);
@@ -895,7 +1013,7 @@ export function poseCharacterRig(rig, moveState, phase, time, extra = {}) {
     rig.rightArm.rotation.set(s * 0.75, 0, -0.08);
   } else if (moveState === 'panic') {
     const s = Math.sin(phase) * 0.95;
-    rig.pelvis.position.y = 0.84 + Math.abs(Math.cos(phase)) * 0.08;
+    rig.pelvis.position.y = 0.79 + Math.abs(Math.cos(phase)) * 0.08;
     rig.torso.rotation.x = 0.12;
     rig.leftLeg.rotation.set(s, 0, 0);
     rig.rightLeg.rotation.set(-s, 0, 0);
@@ -903,13 +1021,32 @@ export function poseCharacterRig(rig, moveState, phase, time, extra = {}) {
     rig.rightArm.rotation.set(-2.6 - Math.sin(time * 16) * 0.35, 0, -0.35);
     return;
   } else {
-    rig.pelvis.position.y = 0.84 + Math.sin(time * 2.5) * 0.015;
+    rig.pelvis.position.y = 0.785 + Math.sin(time * 2.5) * 0.005;
     rig.leftLeg.rotation.set(0, 0, 0);
     rig.rightLeg.rotation.set(0, 0, 0);
     rig.leftArm.rotation.set(0.05, 0, 0.10);
     rig.rightArm.rotation.set(-0.05, 0, -0.10);
   }
 
+  const blend=extra.blend??1;
+  if(moveState==='chat'){
+    rig.head.rotation.x=.12*Math.sin(time*4);
+    rig.rightArm.rotation.set(-.7+.35*Math.sin(time*5),0,-.28);
+  }
+  if(moveState==='sit') {
+    rig.pelvis.position.set(0,.79-.035*blend,-.87*blend);
+    for(const leg of [rig.leftLeg,rig.rightLeg]) {
+      leg.rotation.x=-1.27*blend;
+      leg.userData.knee.rotation.x=1.46*blend;
+    }
+    rig.torso.rotation.x=.13*blend;
+    rig.leftArm.rotation.x=rig.rightArm.rotation.x=-.38*blend;
+  }
+  if(moveState==='phone' || moveState==='visit') {
+    rig.rightArm.rotation.set(-1.87*blend,-.31*blend,0);
+    rig.head.rotation.set(.36*blend,-.18*blend,0);
+    rig.phone.visible=blend>.43;
+  }
   if (moveState === 'aim' || aim) {
     rig.leftArm.rotation.set(-1.35 - aimPitch, -0.45, 0.05);
     rig.rightArm.rotation.set(-1.54 - aimPitch, 0, -0.04);
@@ -1012,6 +1149,20 @@ export function createWeaponMesh(idx, textures, isFirstPerson = false) {
     slide.position.set(0, 0.048, 0.13);
     g.add(slide);
     g.userData.slide = slide;
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.049,0.03,0.24),dark);
+    rail.position.set(0,0.009,0.14);
+    g.add(rail);
+    for(const side of [-1,1]) {
+      const rear=new THREE.Mesh(new THREE.BoxGeometry(0.014,0.015,0.035),dark);
+      rear.position.set(side*0.019,0.042,-0.127);
+      slide.add(rear);
+      for(let j=0;j<5;j++) {
+        const groove=new THREE.Mesh(new THREE.BoxGeometry(0.003,0.041,0.005),dark);
+        groove.position.set(side*0.028,0.004,-0.119+j*0.011);
+        groove.rotation.x=-0.2;
+        slide.add(groove);
+      }
+    }
     const sight = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.016, 0.02), greenDot);
     sight.position.set(0, 0.045, 0.14);
     slide.add(sight);

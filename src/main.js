@@ -1,3 +1,13 @@
+import {createUrban} from './urban.js';
+import urbanBinary from '../urbanai/urban.wasm';
+import urbanCity from '../urbanai/configs/city_california.json';
+import {damageVehicle,blast,tickFire,enginePower,moveBody,separateCars,walls} from './dynamics.js';
+import {rideStep,releaseActivity} from './life.js';
+import {touchesCar,rayCar,exitPoint} from './contact.js';
+import {stepDrive} from './traffic.js';
+import {recordSighting,searchPoint} from './behavior.js';
+import { driveAI } from './traffic.js';
+import { deployCrew, stepExit, hasSight, noticeIntruder, stroll } from './behavior.js';
 import * as THREE from 'three';
 import { createTextures } from './textures.js';
 import { SoundEngine } from './audio.js';
@@ -10,7 +20,7 @@ import {
 } from './terrain.js';
 import { buildWorld } from './world.js';
 import { WEAPON_CATEGORIES, createWeaponDefs, createVFXSystem } from './combat.js';
-import { createEntityManager, getVehicleCapsules } from './entities.js';
+import { createEntityManager } from './entities.js';
 import { createUI } from './ui.js';
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -27,14 +37,13 @@ const angleWrap = (a) => {
 // =========================================================================
 const DEFAULT_SETTINGS = {
   resScale: 1.0,       // 0.75 | 1.0 | 1.5
-  shadows: 'med',      // 'off' | 'med' | 'high'
+  shadows: 'off',      // 'off' | 'med' | 'high'
   reflections: 'med',  // 'low' | 'med' | 'high'
   drawDist: 'med',     // 'near' | 'med' | 'far'
   detailDensity: 'high', // 'med' | 'high'
   fov: 74,             // 65..95
-  sens: 1.0,           // 0.4..2.2
+  sens: 1.0,           // 0.4..3.5
   volume: 0.72,        // 0..1
-  lookMode: 'auto',    // 'auto' (Pointer Lock + Hover fallback) | 'lock' (Pointer Lock + Drag fallback)
 };
 
 function loadSettings() {
@@ -52,10 +61,10 @@ function saveSettings(s) {
 // 2. THREE.JS RENDERER, CALIFORNIA SKY DOME, CLOUDS & SELECTIVE PMREM
 // =========================================================================
 const canvas = document.getElementById('glCanvas');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
 renderer.setSize(window.innerWidth, window.innerHeight, false);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.08;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -88,9 +97,9 @@ const sirenLight = new THREE.PointLight(0xef4444, 0, 28, 1.5);
 scene.add(sirenLight);
 
 const TIME_PRESETS = [
-  { name: '낮 (캘리포니아)', fog: 0xc2e1fa, fogDens: 0.00145, sky: 0xb2dcff, gnd: 0x9b8e78, hemi: 1.22, sunCol: 0xfff6e2, sunInt: 2.38, sunPos: [-95, 138, -80], exp: 1.08, zenith: 0x1e73dc, horizon: 0xcce8ff, sunDisc: 0xfff9e6, cloud: 0xffffff, envInt: 0.92 },
-  { name: '선셋 (노을)',     fog: 0xe69f78, fogDens: 0.00185, sky: 0xa2769b, gnd: 0x6b4c4e, hemi: 0.96, sunCol: 0xffa65c, sunInt: 2.20, sunPos: [-140, 52, -75], exp: 1.08, zenith: 0x2c2f68, horizon: 0xffa56e, sunDisc: 0xffe2a8, cloud: 0xffd7be, envInt: 0.80 },
-  { name: '야경 (네온)',     fog: 0x0c162d, fogDens: 0.00265, sky: 0x24385c, gnd: 0x162033, hemi: 0.68, sunCol: 0x86b8ff, sunInt: 0.78, sunPos: [60, 115, -75],  exp: 1.24, zenith: 0x060b18, horizon: 0x192a4d, sunDisc: 0xe0eeff, cloud: 0x2c3c5c, envInt: 0.45 },
+  { name: '낮 (캘리포니아)', fog: 0xc4e2fb, fogDens: 0.00054, sky: 0xb2dcff, gnd: 0x9b8e78, hemi: 1.24, sunCol: 0xfff6e2, sunInt: 2.42, sunPos: [-95, 138, -80], exp: 1.08, zenith: 0x1d70da, horizon: 0xcce8ff, sunDisc: 0xfff9e6, cloud: 0xffffff, envInt: 0.92 },
+  { name: '선셋 (노을)',     fog: 0xe69f78, fogDens: 0.00078, sky: 0xa2769b, gnd: 0x6b4c4e, hemi: 0.98, sunCol: 0xffa65c, sunInt: 2.24, sunPos: [-140, 52, -75], exp: 1.08, zenith: 0x2c2f68, horizon: 0xffa56e, sunDisc: 0xffe2a8, cloud: 0xffd7be, envInt: 0.80 },
+  { name: '야경 (네온)',     fog: 0x0c162d, fogDens: 0.00135, sky: 0x24385c, gnd: 0x162033, hemi: 0.68, sunCol: 0x86b8ff, sunInt: 0.78, sunPos: [60, 115, -75],  exp: 1.24, zenith: 0x060b18, horizon: 0x192a4d, sunDisc: 0xe0eeff, cloud: 0x2c3c5c, envInt: 0.45 },
 ];
 
 const pmrem = new THREE.PMREMGenerator(renderer);
@@ -123,7 +132,7 @@ function bakeSkyEnv(p) {
     })
   );
   envScene.add(sMesh);
-  const rt = pmrem.fromScene(envScene, 0.04);
+  const rt = pmrem.fromScene(envScene, 0.025, 0.1, 100, {size: 64});
   sMesh.geometry.dispose();
   sMesh.material.dispose();
   return rt;
@@ -186,8 +195,8 @@ const sfx = new SoundEngine();
 // =========================================================================
 // 3. GAME STATE (THEFT CITY v5.0 — 1ST-PERSON LOCKED)
 // =========================================================================
-const SPAWN_X = LANDMARKS.safehouse.x;
-const SPAWN_Z = LANDMARKS.safehouse.z + 13.5;
+const SPAWN_X = LANDMARKS.safehouse.x + 6.6;
+const SPAWN_Z = LANDMARKS.safehouse.z + 17;
 
 const state = {
   started: false,
@@ -221,7 +230,7 @@ const state = {
   regionSub: 'THEFT CITY, CA',
   promptText: '',
   wheelOpen: false,
-  wheelCatIdx: 0,
+  wheelCatIdx: 1,
   wheelSubIdx: [0, 0, 0, 0, 0, 0],
   wheelVecX: 0,
   wheelVecY: 0,
@@ -229,7 +238,7 @@ const state = {
   player: {
     x: SPAWN_X, y: DOWNTOWN_Y + 0.1, z: SPAWN_Z,
     vx: 0, vy: 0, vz: 0,
-    yaw: -2.20, pitch: -0.02, // Facing SE toward red Infernus GT, palm-lined downtown & ocean!
+    yaw: -2.26, pitch: -0.08, // Facing SE toward red Infernus GT, palm-lined downtown & ocean!
     vehLookYaw: 0, vehLookPitch: 0, vehLookIdle: 0,
     hp: 100, maxHp: 100, armor: 50, maxArmor: 100,
     hurtCd: 0, lastDamageTime: -10,
@@ -242,7 +251,7 @@ const state = {
     recoilAnim: 0, equipAnim: 0, grenadeAnim: 0,
     minigunSpin: 0, reloadTimer: 0,
     walkPhase: 0, lastStepHalf: 0,
-    swayX: 0, swayY: 0,
+    swayX: 0, swayY: 0, lookX:0, lookY:0, ads:0, bob:0, viewY:null,
   },
 };
 
@@ -263,9 +272,18 @@ function applyEnvMapToScene(tex, intensity) {
 
 let world = null;
 
+let renderLimit=1,slowTime=0,fastTime=0;
+function adjustResolution(dt){
+  slowTime=dt>.027?slowTime+dt:Math.max(0,slowTime-dt);
+  fastTime=dt<.019?fastTime+dt:0;
+  if(slowTime<1.3&&fastTime<4)return;
+  const next=clamp(renderLimit+(slowTime>=1.3?-.125:.125),.625,Math.min(window.devicePixelRatio||1,state.settings.resScale));
+  slowTime=fastTime=0;
+  if(next!==renderLimit)renderer.setPixelRatio(renderLimit=next);
+}
 function applyGraphicsSettings() {
   const s = state.settings;
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, s.resScale));
+  renderer.setPixelRatio(renderLimit=Math.min(window.devicePixelRatio || 1, s.resScale));
   renderer.setSize(window.innerWidth, window.innerHeight, false);
 
   // Shadows
@@ -279,12 +297,15 @@ function applyGraphicsSettings() {
   }
 
   // Draw distance & fog
-  const farMap = { near: 460, med: 740, far: 1040 };
-  const fogMul = { near: 1.45, med: 1.0, far: 0.68 };
-  camera.far = farMap[s.drawDist] || 740;
+  const farMap = { near: 720, med: 1480, far: 2800 };
+  const fogMul = { near: 1.45, med: 1.0, far: 0.65 };
+  camera.far = farMap[s.drawDist] || 1480;
   camera.updateProjectionMatrix();
   const p = TIME_PRESETS[state.timeMode];
   if (scene.fog) scene.fog.density = p.fogDens * (fogMul[s.drawDist] || 1.0);
+  if (world && world.syncOceanAtmosphere) {
+    world.syncOceanAtmosphere(p, scene.fog ? scene.fog.density : p.fogDens, state.timeMode === 2);
+  }
 
   // Reflections
   const refMul = { low: 0.22, med: 0.85, high: 1.32 }[s.reflections] ?? 0.85;
@@ -374,6 +395,60 @@ world = buildWorld(scene, textures, {
 const vfx = createVFXSystem(scene, textures, world);
 const entities = createEntityManager(scene, textures, world);
 entities.populateInitialCity();
+const urbanPanel=document.getElementById('urbanPanel');
+let urban=null,nextReadout=0;
+function disableUrban(error){
+  console.error('UrbanAI unavailable',error);
+  urban=null;
+  for(const n of entities.npcs)n.urban=null;
+  urbanPanel.textContent='UrbanAI 로드 실패 · 기본 시민 행동 사용 중';
+}
+try {
+  urban=createUrban(urbanBinary,urbanCity,entities.npcs,(w,h)=>{
+    if(state.wastedTimer>0)return;
+    if(h.playerCaused&&state.wanted<1)raiseWanted(1.2,'시민의 소음 신고');
+    else ui.toast('시민이 위험 상황을 신고했어요','#fed585');
+  });
+}catch(error){disableUrban(error)}
+function updateUrban(dt,p){
+  if(!urban)return;
+  try{urban.update(dt,p)}catch(error){disableUrban(error);return}
+  if(urbanPanel.hidden||state.time<nextReadout)return;
+  nextReadout=state.time+.35;
+  const stats=urban.stats;
+  const heading='UrbanAI 1.0   /   시민 '+stats.count+'명   ·   신고 '+stats.reportCount+'건';
+  const near=n=>Math.hypot(n.x-p.x,n.z-p.z);
+  const actions={chat:'대화',sit:'착석',phone:'휴대폰',visit:'실내',jog:'달리기',walk:'보행',idle:'대기',ride:'탑승'};
+  const rows=entities.npcs.filter(n=>n.urban&&!n.dead).sort((a,b)=>near(a)-near(b)).slice(0,4).map(n=>{
+    const u=n.urban,action=n.callTime>0?'신고 전화':n.panicTimer>0?'대피':actions[n.activity]||'이동';
+    return u.name+' · '+u.role+' · '+Math.round(near(n))+'m\n'+u.label+' → '+action;
+  });
+  urbanPanel.textContent=[heading,...rows,'판단 '+stats.decisions+'회    [N] 닫기'].join('\n\n');
+}
+const viewBounds=new THREE.Frustum(), clipMatrix=new THREE.Matrix4(), bounds=new THREE.Sphere();
+function actorVisible(actor,r){
+  const eye=camera.position;
+  bounds.center.set(actor.x,actor.y+1,actor.z);bounds.radius=r;
+  if(!viewBounds.intersectsSphere(bounds))return false;
+  const dx=actor.x-eye.x,dz=actor.z-eye.z,d=Math.hypot(dx,dz);
+  if(d<22)return true;
+  if(d>(r===2?170:300))return false;
+  // Only cull when both high corners are obscured. Physics stays active.
+  if(state.time>(actor.nextSight||0)||Math.abs(eye.x-actor.eyeX)+Math.abs(eye.z-actor.eyeZ)>3){
+    actor.nextSight=state.time+.14;
+    actor.eyeX=eye.x;actor.eyeZ=eye.z;
+    const top=actor.y+(actor.spec?.h||2);
+    const margin=(actor.spec?.l||1.2)*.56/d;
+    const clear=k=>world.raycastWorld(eye.x,eye.y,eye.z,dx+k*dz*margin,top-eye.y,dz-k*dx*margin,1)>=1;
+    actor.inSight=clear(1)||clear(-1);
+  }
+  return actor.inSight;
+}
+function hidden(x,z,r) {
+  bounds.center.set(x,world.getGroundHeight(x,z,100)+1,z);
+  bounds.radius=r+2;
+  return !viewBounds.intersectsSphere(bounds);
+}
 
 // 1st-Person Weapon Viewmodel Rig (Mounted to Camera!)
 const fpMount = new THREE.Group();
@@ -421,6 +496,9 @@ function selectWeapon(idx) {
   state.player.weaponIdx = idx;
   state.player.reloadTimer = 0;
   state.player.equipAnim = 1.0;
+  state.player.recoilAnim = state.player.swingAnim = 0;
+  state.player.swayX = state.player.swayY = 0;
+  state.player.lookX = state.player.lookY = 0;
   state.player.minigunSpin = 0;
   for (let i = 0; i < fpMeshes.length; i++) fpMeshes[i].visible = (i === idx);
   // Sync category's remembered weapon
@@ -440,25 +518,46 @@ function exitLock() {
 
 function requestLock() {
   if (state.wheelOpen || !state.started || state.paused || state.exited || ui.isModalOpen()) return;
-  if (canvas.requestPointerLock && document.pointerLockElement !== canvas) {
-    try {
-      const p = canvas.requestPointerLock();
-      if (p && typeof p.catch === 'function') p.catch(() => {});
-    } catch (_) {}
-  }
+  if(document.pointerLockElement===canvas)return;
+  try {
+    const pending=canvas.requestPointerLock();
+    pending?.catch(lockFailed);
+  } catch { lockFailed(); }
+}
+
+function clearInput(){
+  for(const k in keys)keys[k]=false;
+  mouseDownL=mouseDownR=state.aimZoom=state.wheelOpen=false;
+  ui.setWheelOpen(false);
+}
+function pauseForLock(){
+  clearInput();
+  if(!state.started||state.paused||state.exited||ui.isModalOpen())return;
+  state.paused=true;
+  ui.openPause();
+}
+function lockFailed(){
+  if(document.pointerLockElement===canvas||!state.started||state.exited)return;
+  pauseForLock();
+  document.getElementById('lockNote').textContent='마우스를 고정하지 못했어요. Chrome에서 게임 주소를 직접 열고 잠시 후 계속하기를 눌러 주세요.';
 }
 
 function openShopUI(tab = 'guns') {
+  clearInput();
   exitLock();
   state.wheelOpen = false;
+  
   ui.setWheelOpen(false);
+  state.paused=true;
   ui.openShop(tab);
 }
 
-function triggerPanic(cx, cz, radius) {
+function triggerPanic(cx, cz, radius,playerCaused=false) {
+  urban?.incident(cx,cz,radius,playerCaused);
   for (const n of entities.npcs) {
-    if (!n.dead && !n.isCop && !n.bankGuard && !n.zoneId && !n.stationary && dist2D(n.x, n.z, cx, cz) < radius) {
-      n.panicTimer = 9.0;
+    if (!n.dead && !n.ride && !n.isCop && !n.bankGuard && !n.zoneId && !n.stationary && dist2D(n.x, n.z, cx, cz) < radius) {
+      n.panicTimer = n.urban ? .55 : 9;
+      n.threatOrigin={x:cx,z:cz};
     }
   }
 }
@@ -471,6 +570,7 @@ function raiseWanted(minLevel, reason) {
     sfx.alarm();
     ui.toast(`경찰 수배 ★${state.wanted} — ${reason}`, '#f87171');
   }
+  recordSighting(state,state.player);
   state.wantedReason = reason;
   state.wantedDecayTimer = 26;
   state.policeSpotted = true;
@@ -492,7 +592,7 @@ function startMission() {
   ui.toast(`미션 시작: ${pick.label} (보상 $${pick.reward})`, '#4ade80');
 }
 
-function damagePlayer(amount, label = '') {
+function damagePlayer(amount, label = '', source=null) {
   const p = state.player;
   if (state.wastedTimer > 0 || p.hurtCd > 0) return;
   p.hurtCd = 0.28;
@@ -505,7 +605,11 @@ function damagePlayer(amount, label = '') {
   }
   p.hp = Math.max(0, p.hp - rem);
   state.bloodFlash = Math.min(1.0, state.bloodFlash + 0.55);
-  state.shake = Math.min(0.65, state.shake + 0.24);
+  if(source){
+    const dx=source.x-p.x,dz=source.z-p.z;
+    p.impactSide=(dx*Math.cos(camera.rotation.y)-dz*Math.sin(camera.rotation.y))/Math.max(1,Math.hypot(dx,dz));
+    p.impactTime=state.time;
+  }else state.shake = Math.min(0.65, state.shake + 0.24);
   if (p.hp <= 0) triggerWasted(false, label || '치명상');
 }
 
@@ -514,6 +618,7 @@ function triggerWasted(busted = false, reason = '') {
   state.wastedTimer = 3.2;
   state.bustedTimer = 0;
   state.wheelOpen = false;
+  
   ui.setWheelOpen(false);
   if (state.player.vehicle) exitVehicle(true);
   state.respawnFee = Math.min(state.cash, 100);
@@ -547,7 +652,9 @@ function finishRespawn() {
   state.trespassTimer = 0;
   // Reset zone guards to peaceful alert state upon respawn!
   for (const n of entities.npcs) {
-    if (n.zoneId || n.bankGuard) n.hostile = false;
+    if (n.zoneId || n.bankGuard || n.isCop) {
+      n.hostile=n.provoked=n.seesPlayer=false; n.suspicion=n.memory=0; n.lastSeen=null;
+    }
   }
   entities.clearChopper();
   entities.clearRoadblocks();
@@ -564,7 +671,7 @@ function triggerExplosion(cx, cy, cz, radius, force) {
   triggerPanic(cx, cz, 44);
 
   for (const n of entities.npcs) {
-    if (n.dead) continue;
+    if (n.dead || n.ride) continue;
     const d = dist2D(n.x, n.z, cx, cz);
     if (d < radius) {
       const k = 1 - d / radius;
@@ -577,16 +684,11 @@ function triggerExplosion(cx, cy, cz, radius, force) {
   }
   for (const v of entities.vehicles) {
     if (v.dead) continue;
-    const d = dist2D(v.x, v.z, cx, cz);
-    if (d < radius) {
-      const k = 1 - d / radius;
-      const a = Math.atan2(v.x - cx, v.z - cz);
-      v.vx += Math.sin(a) * force * k * 0.55;
-      v.vz += Math.cos(a) * force * k * 0.55;
-      v.vy += 6.5 * k;
-      v.hp -= 240 * k;
-      if (v.hp <= 0 && !v.burning) { v.burning = true; v.burnTimer = 2.0; }
-    }
+    const dx=v.x-cx,dz=v.z-cz,dy=v.y+v.spec.h*.5-cy;
+    const d=Math.hypot(dx,dy,dz);
+    if(d>=radius)continue;
+    if(d>.01 && world.raycastWorld(cx,cy,cz,dx/d,dy/d,dz/d,d)<d-.1)continue;
+    blast(v,dx,dz,force*(1-d/radius));
   }
   const pd = dist2D(state.player.x, state.player.z, cx, cz);
   if (pd < radius * 0.78) {
@@ -602,7 +704,17 @@ let lastInteractTs = 0;
 
 function enterVehicle(v) {
   const p = state.player;
+  if(v.transfer || v.rider || v.pull?.reserved) {
+    ui.toast('승객이 이용 중인 차량입니다.','#ffbd79');return;
+  }
+  v.pull=null;v.pedal=0;
   p.vehicle = v;
+  p.vx = p.vy = p.vz = 0;
+  p.x=v.x; p.y=v.y; p.z=v.z;
+  p.viewY=null;
+  state.aimZoom=mouseDownL=mouseDownR=false;
+  v.passengers=0;
+  v.sirenOn=false;
   p.vehLookYaw = 0;
   p.vehLookPitch = 0;
   p.vehLookIdle = 0;
@@ -618,33 +730,24 @@ function enterVehicle(v) {
     raiseWanted(v.spec.isPolice ? 2.1 : 1.2, v.spec.isPolice ? '경찰차 탈취' : '차량 절도');
   }
   sfx.horn();
-  ui.toast(`${v.spec.label} 탑승 · [F/E] 하차 · [Shift] 부스트`, '#38bdf8');
+  ui.toast(`${v.spec.label} 탑승 · I/K 상하 · J/L 좌우 · U 시점 초기화 · F/E 하차`, '#38bdf8');
 }
 
 function exitVehicle(forced = false) {
   const p = state.player;
   const v = p.vehicle;
   if (!v) return;
+  const point=exitPoint(v,entities.vehicles,world);
+  if(!point && !forced) {ui.toast('하차할 공간이 부족합니다. 차를 조금 옮겨 주세요.','#ffbd79');return;}
   v.visual.root.visible = true;
   mountVehicleCockpit(null);
   fpMount.visible = true;
   p.vehicle = null;
+  p.viewY=null;
   p.yaw = v.yaw + Math.PI;
   p.pitch = 0;
 
-  // Find clean side exit point on left/right of vehicle
-  const sinY = Math.sin(v.yaw), cosY = Math.cos(v.yaw);
-  const sideDist = v.spec.w * 0.5 + 1.35;
-  const exits = [
-    [v.x - cosY * sideDist, v.z + sinY * sideDist],
-    [v.x + cosY * sideDist, v.z - sinY * sideDist],
-    [v.x - sinY * (v.spec.l * 0.65), v.z - cosY * (v.spec.l * 0.65)],
-  ];
-  let ex = exits[0][0], ez = exits[0][1];
-  for (const [tx, tz] of exits) {
-    const gy = world.getGroundHeight(tx, tz, v.y + 2);
-    if (!world.isPointBlocked(tx, tz, 0.6, gy + 0.5)) { ex = tx; ez = tz; break; }
-  }
+  const {x:ex,z:ez}=point||v;
   const gy = world.getGroundHeight(ex, ez, v.y + 2);
   p.x = ex;
   p.z = ez;
@@ -658,7 +761,6 @@ function resolvePlayerVsVehicles(p) {
   if (p.vehicle) return;
   const pr = 0.56;
   for (const v of entities.vehicles) {
-    if (v.dead) continue;
     const dx = p.x - v.x, dz = p.z - v.z;
     if (dx * dx + dz * dz > 24) continue;
     const sinY = Math.sin(v.yaw), cosY = Math.cos(v.yaw);
@@ -666,7 +768,7 @@ function resolvePlayerVsVehicles(p) {
     const localZ = dx * sinY + dz * cosY;
     const hw = v.spec.w * 0.5 + pr;
     const hl = v.spec.l * 0.5 + pr;
-    if (Math.abs(localX) < hw && Math.abs(localZ) < hl && p.y < v.y + v.spec.h + 0.3) {
+    if (Math.abs(localX) < hw && Math.abs(localZ) < hl && p.y+1.65>v.y && p.y < v.y + v.spec.h + 0.3) {
       const penX = hw - Math.abs(localX);
       const penZ = hl - Math.abs(localZ);
       let nx = 0, nz = 0, push = 0;
@@ -680,7 +782,8 @@ function resolvePlayerVsVehicles(p) {
       p.x += nx * push;
       p.z += nz * push;
       const spd = Math.abs(v.speed);
-      if (spd > 9 && v.isAi) {
+      if (spd > 9 && v.isAi && (v.vx*nx+v.vz*nz)>1 && state.time>=(v.personCd||0)) {
+        v.personCd=state.time+.65;
         damagePlayer(Math.min(28, spd * 1.1), '차량 충돌');
         p.vx += nx * spd * 0.5; p.vz += nz * spd * 0.5;
       }
@@ -715,15 +818,22 @@ function tryInteractOrVehicle() {
     }
   }
 
-  // 2. Check nearest drivable vehicle (incl. boats from dock/water!)
-  let bestV = null, bestD = 5.4;
+  const vehicle=reachableVehicle(p);
+  if(vehicle) enterVehicle(vehicle);
+}
+
+function reachableVehicle(p) {
+  let bestV = null, bestD = 6.4;
   for (const v of entities.vehicles) {
-    if (v.dead) continue;
+    if (v.dead || v.burning || v.transfer || v.rider || v.pull?.reserved) continue;
     const d = dist2D(p.x, p.z, v.x, v.z);
     const lim = v.spec.isBoat ? 6.4 : 4.8;
-    if (d < lim && d < bestD) { bestD = d; bestV = v; }
+    if (d < lim && d < bestD && Math.abs(v.y-p.y)<2.2 && (d<.001 ||
+        world.raycastWorld(p.x,p.y+1,p.z,(v.x-p.x)/d,0,(v.z-p.z)/d,d)>=d)) {
+      bestD=d;bestV=v;
+    }
   }
-  if (bestV) enterVehicle(bestV);
+  return bestV;
 }
 
 // =========================================================================
@@ -800,7 +910,7 @@ function fireCurrentWeapon() {
 
   // Loud shots alert nearby civilians/cops (silenced VIP pistol stays quiet!)
   if (w.type !== 'melee' && !w.silenced) {
-    triggerPanic(p.x, p.z, 26);
+    triggerPanic(p.x, p.z, 26,true);
     for (const n of entities.npcs) {
       if (!n.dead && n.isCop && dist2D(n.x, n.z, p.x, p.z) < 26) {
         raiseWanted(1.2, '도심 총기 발포');
@@ -813,10 +923,11 @@ function fireCurrentWeapon() {
   if (w.type === 'melee') {
     let hitAny = false;
     for (const n of entities.npcs) {
-      if (n.dead) continue;
+      if (n.dead || n.ride) continue;
       const dx = n.x - p.x, dz = n.z - p.z;
       const d = Math.hypot(dx, dz);
-      if (d < w.range && (dx * camForward.x + dz * camForward.z) / (d || 1) > 0.35) {
+      if (d < w.range && d>.001 && Math.abs(p.y-n.y)<1.65 &&
+          world.raycastWorld(p.x,p.y+1,p.z,dx/d,0,dz/d,d)>=d && (dx * camForward.x + dz * camForward.z) / (d || 1) > 0.35) {
         hitAny = true;
         entities.ragdollNPC(n, camForward.x * w.force, 5.2, camForward.z * w.force, w.dmg);
         vfx.spawnBloodBurst(n.x, n.y, n.z, camForward.x, camForward.z, 1.0);
@@ -863,9 +974,9 @@ function fireCurrentWeapon() {
     let hitZone = 'torso';
     let hitVeh = null;
 
-    // Check Terrain hit (march coarse steps if pointing downward)
-    if (rayDir.y < -0.02) {
-      for (let t = 2; t < Math.min(bestT, w.range); t += 2.2) {
+    // Hills can occlude horizontal and upward sight lines too.
+    {
+      for (let t = .45; t < Math.min(bestT, w.range); t += .55) {
         const tx = rayOrigin.x + rayDir.x * t;
         const ty = rayOrigin.y + rayDir.y * t;
         const tz = rayOrigin.z + rayDir.z * t;
@@ -876,14 +987,17 @@ function fireCurrentWeapon() {
 
     // Check NPC Hitboxes (Head vs Torso vs Legs)
     for (const n of entities.npcs) {
-      if (n.dead) continue;
-      const ocx = n.x - rayOrigin.x, ocz = n.z - rayOrigin.z;
+      if (n.dead || n.ride) continue;
+      // The pelvis moves back as a seated character lowers onto the bench.
+      const px=n.x+n.rig.pelvis.position.z*Math.sin(n.yaw);
+      const pz=n.z+n.rig.pelvis.position.z*Math.cos(n.yaw);
+      const ocx = px - rayOrigin.x, ocz = pz - rayOrigin.z;
       const t = ocx * rayDir.x + (n.y + 1.05 - rayOrigin.y) * rayDir.y + ocz * rayDir.z;
       if (t < 0.4 || t >= bestT) continue;
       const hx = rayOrigin.x + rayDir.x * t;
       const hy = rayOrigin.y + rayDir.y * t;
       const hz = rayOrigin.z + rayDir.z * t;
-      const horizD = Math.hypot(hx - n.x, hz - n.z);
+      const horizD = Math.hypot(hx - px, hz - pz);
 
       if (hy >= n.y + 1.46 && hy <= n.y + 2.04 && horizD < 0.36) {
         bestT = t; hitType = 'npc'; hitNpc = n; hitZone = 'head';
@@ -896,13 +1010,8 @@ function fireCurrentWeapon() {
 
     // Check Vehicle Hitboxes
     for (const v of entities.vehicles) {
-      if (v.dead) continue;
-      const t = (v.x - rayOrigin.x) * rayDir.x + (v.y + 0.9 - rayOrigin.y) * rayDir.y + (v.z - rayOrigin.z) * rayDir.z;
-      if (t < 0.8 || t >= bestT) continue;
-      const hx = rayOrigin.x + rayDir.x * t;
-      const hy = rayOrigin.y + rayDir.y * t;
-      const hz = rayOrigin.z + rayDir.z * t;
-      if (Math.hypot(hx - v.x, hz - v.z) < Math.max(v.spec.w, v.spec.l) * 0.46 && hy >= v.y && hy <= v.y + v.spec.h + 0.3) {
+      const t=rayCar(v,rayOrigin,rayDir);
+      if(t>0 && t<bestT) {
         bestT = t; hitType = 'veh'; hitVeh = v;
       }
     }
@@ -930,19 +1039,18 @@ function fireCurrentWeapon() {
       hitSomething = true;
       const mult = hitZone === 'head' ? 2.25 : hitZone === 'limb' ? 0.68 : 1.0;
       if (hitZone === 'head') anyHeadshot = true;
-      entities.ragdollNPC(hitNpc, rayDir.x * w.force * 0.6, 2.2, rayDir.z * w.force * 0.6, w.dmg * mult);
-      vfx.spawnBloodBurst(endX, hitNpc.y, endZ, rayDir.x, rayDir.z, hitZone === 'head' ? 1.55 : 0.9);
+      entities.ragdollNPC(hitNpc, rayDir.x, 0, rayDir.z, w.dmg * mult, hitZone);
+
       handleNpcAttacked(hitNpc, w.silenced);
     } else if (hitType === 'veh' && hitVeh) {
       hitSomething = true;
-      hitVeh.hp -= w.dmg * 0.85;
+      const wasBurning=hitVeh.burning;
+      damageVehicle(hitVeh,w.dmg*.85);
       vfx.spawnSparks(endX, endY, endZ, 6, false);
-      if (hitVeh.hp <= 0 && !hitVeh.burning) {
-        hitVeh.burning = true;
-        hitVeh.burnTimer = 2.5;
+      if (hitVeh.burning && !wasBurning) {
         ui.toast(`${hitVeh.spec.label} 엔진 화재! 폭발 주의`, '#fb923c');
       }
-      if (hitVeh.spec.isPolice) raiseWanted(1.5, '경찰 차량 파손');
+      if (!hitVeh.dead && hitVeh.spec.isPolice) raiseWanted(1.5, '경찰 차량 파손');
     } else if (hitType === 'chopper' && ch) {
       hitSomething = true;
       ch.hp -= w.dmg;
@@ -968,7 +1076,14 @@ function fireCurrentWeapon() {
 
 function handleNpcAttacked(n, silenced) {
   n.provoked = true;
-  if (n.zoneId) {
+  if (n.isGang) {
+    // A hit makes this lookout investigate. Other guards must see the player.
+    n.memory=4.2;
+    n.yaw=Math.atan2(state.player.x-n.x,state.player.z-n.z);
+    n.wanderTimer=1;
+    n.activity='idle';
+    n.lookYaw=n.yaw;
+  } else if (n.zoneId) {
     // Attacking any zone guard alerts their squad immediately!
     for (const ally of entities.npcs) {
       if (ally.zoneId === n.zoneId && !ally.dead) ally.hostile = true;
@@ -1011,13 +1126,12 @@ function throwGrenade() {
 const keys = {};
 let mouseDownL = false;
 let mouseDownR = false;
-let lastMouseX = null;
-let lastMouseY = null;
+
 let justLockedUntil = 0;
 
 function applyLookDelta(dx, dy) {
   const p = state.player;
-  const mul = 0.0024 * state.settings.sens * (state.aimZoom ? 0.52 : 1.0);
+  const mul = 0.00336 * state.settings.sens * (state.aimZoom ? 0.52 : 1.0);
   if (p.vehicle) {
     p.vehLookYaw = clamp(p.vehLookYaw - dx * mul, -1.75, 1.75);
     p.vehLookPitch = clamp(p.vehLookPitch - dy * mul, -0.45, 0.55);
@@ -1025,8 +1139,8 @@ function applyLookDelta(dx, dy) {
   } else {
     p.yaw -= dx * mul;
     p.pitch = clamp(p.pitch - dy * mul, -1.38, 1.38);
-    p.swayX = clamp(p.swayX - dx * 0.00055, -0.045, 0.045);
-    p.swayY = clamp(p.swayY + dy * 0.00055, -0.04, 0.04);
+    p.lookX = clamp(p.lookX - dx * 0.00021, -0.019, 0.019);
+    p.lookY = clamp(p.lookY + dy * 0.00021, -0.016, 0.016);
   }
 }
 
@@ -1036,6 +1150,8 @@ function updateWheelSelectionFromVector(vx, vy) {
   let ang = Math.atan2(vx, -vy);
   if (ang < 0) ang += Math.PI * 2;
   const idx = Math.floor(((ang + Math.PI / 6) % (Math.PI * 2)) / (Math.PI / 3)) % 6;
+  // Keep a small dead band at slice boundaries.
+  if (Math.abs(angleWrap(ang-state.wheelCatIdx*Math.PI/3))<Math.PI/6+0.075) return;
   if (idx !== state.wheelCatIdx) {
     state.wheelCatIdx = idx;
     sfx.wheelTick();
@@ -1067,16 +1183,22 @@ function confirmWheelSelection() {
     if (wid !== undefined && state.weapons[wid]?.owned) selectWeapon(wid);
   }
   state.wheelOpen = false;
+  
   ui.setWheelOpen(false);
 }
 
 document.addEventListener('pointerlockchange', () => {
   const locked = document.pointerLockElement === canvas;
   state.pointerLocked = locked;
-  if (locked) justLockedUntil = performance.now() + 240;
-  lastMouseX = null;
-  lastMouseY = null;
+  document.body.classList.toggle('captured',locked);
+  if(locked){
+    if(state.paused||ui.isModalOpen()||!state.started){exitLock();return;}
+    document.getElementById('lockNote').textContent='';
+    justLockedUntil=performance.now()+120;
+    lastTime=performance.now();
+  } else pauseForLock();
 });
+document.addEventListener('pointerlockerror',lockFailed);
 
 window.addEventListener('keydown', (e) => {
   if (!state.started || state.exited) return;
@@ -1086,10 +1208,12 @@ window.addEventListener('keydown', (e) => {
     if (ui.isModalOpen()) {
       ui.closeAllModals();
       state.paused = false;
+      requestLock();
     } else if (state.wheelOpen) {
       state.wheelOpen = false;
       ui.setWheelOpen(false);
     } else {
+      clearInput();
       exitLock();
       state.paused = true;
       ui.openPause();
@@ -1103,6 +1227,8 @@ window.addEventListener('keydown', (e) => {
     if (ui.isModalOpen() || state.paused || state.player.vehicle) return;
     if (!state.wheelOpen) {
       state.wheelOpen = true;
+      state.aimZoom=false;
+      
       state.wheelVecX = 0;
       state.wheelVecY = 0;
       mouseDownL = false;
@@ -1113,15 +1239,17 @@ window.addEventListener('keydown', (e) => {
   }
 
   if (state.wheelOpen) {
+    if(e.repeat) return;
     if (e.code === 'KeyQ' || e.code === 'ArrowLeft' || e.code === 'KeyA') { e.preventDefault(); cycleWheelSubWeapon(-1); }
     if (e.code === 'KeyE' || e.code === 'ArrowRight' || e.code === 'KeyD') { e.preventDefault(); cycleWheelSubWeapon(1); }
     return;
   }
 
   if (ui.isModalOpen() || state.paused) {
-    if (e.code === 'KeyB' || e.code === 'KeyP') {
+    if (e.code === 'KeyB' || e.code === 'KeyP' || e.code === 'KeyM') {
       ui.closeAllModals();
       state.paused = false;
+      requestLock();
     }
     return;
   }
@@ -1130,10 +1258,12 @@ window.addEventListener('keydown', (e) => {
   keys[e.code] = true;
 
   if (e.repeat) return;
+  if(e.code==='KeyN'){urbanPanel.hidden=!urbanPanel.hidden;nextReadout=0;return;}
   if (e.code === 'KeyF' || e.code === 'KeyE') tryInteractOrVehicle();
   else if (e.code === 'KeyR') startReload();
   else if (e.code === 'KeyG') throwGrenade();
   else if (e.code === 'KeyC' && !state.player.vehicle) state.player.crouched = !state.player.crouched;
+  else if (e.code === 'KeyM') openShopUI('quick');
   else if (e.code === 'KeyB' || e.code === 'KeyP') openShopUI('guns');
   else if (e.code === 'KeyH' && state.player.vehicle) {
     sfx.horn();
@@ -1157,61 +1287,34 @@ window.addEventListener('keyup', (e) => {
   }
 });
 
-window.addEventListener('blur', () => {
-  for (const k of Object.keys(keys)) keys[k] = false;
-  mouseDownL = false;
-  mouseDownR = false;
+window.addEventListener('blur',()=>{
+  if(!state.started)return;
+  pauseForLock();
+  exitLock();
 });
-
-window.addEventListener('mousemove', (e) => {
-  if (!state.started || state.paused || state.exited || ui.isModalOpen()) return;
-
-  if (state.wheelOpen) {
-    if (state.pointerLocked) {
-      state.wheelVecX = clamp(state.wheelVecX + e.movementX, -120, 120);
-      state.wheelVecY = clamp(state.wheelVecY + e.movementY, -120, 120);
-      updateWheelSelectionFromVector(state.wheelVecX, state.wheelVecY);
-    } else {
-      updateWheelSelectionFromVector(e.clientX - window.innerWidth * 0.5, e.clientY - window.innerHeight * 0.5);
-    }
-    return;
-  }
-
-  if (state.pointerLocked) {
-    applyLookDelta(e.movementX, e.movementY);
-  } else if (state.settings.lookMode === 'auto' || mouseDownR || (mouseDownL && state.player.vehicle)) {
-    if (lastMouseX !== null) {
-      const dx = e.clientX - lastMouseX;
-      const dy = e.clientY - lastMouseY;
-      if (Math.abs(dx) < 120 && Math.abs(dy) < 120) applyLookDelta(dx, dy);
-    }
-    lastMouseX = e.clientX;
-    lastMouseY = e.clientY;
-  } else {
-    lastMouseX = e.clientX;
-    lastMouseY = e.clientY;
-  }
+window.addEventListener('mousemove',e=>{
+  if(document.pointerLockElement!==canvas||!state.pointerLocked||state.paused||!state.started||state.exited||ui.isModalOpen())return;
+  if(!state.wheelOpen){applyLookDelta(e.movementX,e.movementY);return;}
+  state.wheelVecX=clamp(state.wheelVecX+e.movementX,-120,120);
+  state.wheelVecY=clamp(state.wheelVecY+e.movementY,-120,120);
+  updateWheelSelectionFromVector(state.wheelVecX,state.wheelVecY);
 });
 
 canvas.addEventListener('mousedown', (e) => {
   if (!state.started || state.paused || state.exited || ui.isModalOpen()) return;
+  if(document.pointerLockElement!==canvas||!state.pointerLocked){requestLock();return;}
   sfx.init();
   if (state.wheelOpen) {
     if (e.button === 0) confirmWheelSelection();
     return;
   }
   if (e.button === 0) {
-    if (!state.pointerLocked) {
-      requestLock();
-      // If we are in 'auto' look mode, still let left click fire immediately; if lock mode, skip first lock click
-      if (state.settings.lookMode === 'lock') return;
-    }
     if (performance.now() < justLockedUntil) return;
     mouseDownL = true;
     fireCurrentWeapon();
   } else if (e.button === 2) {
     mouseDownR = true;
-    state.aimZoom = true;
+    state.aimZoom = !state.player.vehicle;
   }
 });
 
@@ -1221,19 +1324,6 @@ window.addEventListener('mouseup', (e) => {
 });
 
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
-
-window.addEventListener('wheel', (e) => {
-  if (!state.started || state.paused || state.exited || ui.isModalOpen()) return;
-  const dir = e.deltaY > 0 ? 1 : -1;
-  if (state.wheelOpen) {
-    cycleWheelSubWeapon(dir);
-    return;
-  }
-  if (state.player.vehicle) return;
-  const owned = state.weapons.filter((w) => w.owned).map((w) => w.id);
-  const idx = owned.indexOf(state.player.weaponIdx);
-  if (owned.length > 1) selectWeapon(owned[(idx + dir + owned.length) % owned.length]);
-}, { passive: true });
 
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
@@ -1245,9 +1335,12 @@ window.addEventListener('resize', () => {
 // 9. CREATE UI & WIRE SHOP / SETTINGS / TITLE SCREEN CALLBACKS
 // =========================================================================
 ui = createUI(state, {
+  footprints:world.buildingMinimap,
   onStart: () => {
     sfx.init();
     state.started = true;
+    fpMount.visible = !state.player.vehicle;
+    cockpitAnchor.visible = true;
     state.exited = false;
     state.paused = false;
     requestLock();
@@ -1329,15 +1422,16 @@ ui = createUI(state, {
     const sp = VEHICLE_SPECS[typeKey];
     if (!sp) return;
     if (state.cash < sp.price) return ui.toast(`현금 부족 ($${sp.price.toLocaleString()} 필요)`, '#f87171');
-    state.cash -= sp.price;
     const atDealer = dist2D(state.player.x, state.player.z, LANDMARKS.carDealer.x, LANDMARKS.carDealer.z) < 25;
     const v = entities.spawnPurchasedVehicle(typeKey, state.player, atDealer);
-    applyGraphicsSettings(); // Reflects on newly spawned vehicle
+    if (!v) return ui.toast('근처에 빈 주차 공간이 없습니다. 도로 쪽으로 이동해 주세요.', '#fbbf24');
+    state.cash -= sp.price;
+    applyGraphicsSettings();
     sfx.cash();
     ui.toast(
       sp.isBoat
-        ? `${sp.label} 구매 완료! 마리나 바다에 정박되었습니다`
-        : `${sp.label} 구매 완료! 바로 앞 도로에 배달되었습니다`,
+        ? `${sp.label} 구매 완료! 해안에 정박되었습니다`
+        : `${sp.label} 구매 완료! 가까운 도로에 배달되었습니다`,
       '#38bdf8'
     );
     return v;
@@ -1364,7 +1458,9 @@ ui = createUI(state, {
     state.policeSpotted = false;
     state.trespassZone = null;
     state.trespassTimer = 0;
-    for (const n of entities.npcs) if (n.zoneId || n.bankGuard) n.hostile = false;
+    for (const n of entities.npcs) if (n.zoneId || n.bankGuard || n.isCop) {
+      n.hostile=n.provoked=n.seesPlayer=false; n.suspicion=n.memory=0; n.lastSeen=null;
+    }
     entities.clearChopper();
     entities.clearRoadblocks();
     ui.toast('수배 해제 완료!', '#38bdf8');
@@ -1372,13 +1468,13 @@ ui = createUI(state, {
   onCheatUnlockAll: () => {
     for (const w of state.weapons) { w.owned = true; w.mag = w.magSize; w.reserve = w.maxRes; }
     sfx.cash();
-    ui.toast('15종 전체 무기 해금 완료! [Tab] 휠에서 선택하세요', '#4ade80');
+    ui.toast('15종 전체 무기 해금 완료! [Tab] 무기창에서 선택하세요', '#4ade80');
   },
   onTeleportLandmark: (key) => {
     const lm = LANDMARKS[key];
     if (!lm) return;
     if (state.player.vehicle) exitVehicle(true);
-    const tx = lm.x, tz = lm.z + (key === 'summit' ? 4 : 14);
+    const tx = lm.x, tz = lm.z + (lm.arrivalOffset ?? (key === 'summit' ? 4 : 14));
     state.player.x = tx;
     state.player.z = tz;
     state.player.y = Math.max(OCEAN_Y + 0.5, world.getGroundHeight(tx, tz, 80) + 0.2);
@@ -1389,7 +1485,7 @@ ui = createUI(state, {
     requestLock();
   },
 });
-ui.initTitleArt();
+
 
 // =========================================================================
 // 10. SIMULATION UPDATE LOOP (PLAYER FPS, VEHICLES, BOATS, AI, WANTED)
@@ -1446,6 +1542,7 @@ function updatePlayerOnFoot(dt) {
 
   world.resolveCollision(p, 0.48, false);
   resolvePlayerVsVehicles(p);
+  world.resolveCollision(p,.48,false);
 
   const gh = world.getGroundHeight(p.x, p.z, p.y);
   if (gh < OCEAN_Y - 0.52 && p.y <= OCEAN_Y - 0.25) {
@@ -1457,7 +1554,7 @@ function updatePlayerOnFoot(dt) {
     if (mLen > 0 && Math.random() < 0.22) vfx.spawnWaterSpray(p.x, OCEAN_Y, p.z, -p.vx * 0.2, -p.vz * 0.2);
   } else {
     p.inWater = false;
-    if (p.y <= gh) {
+    if (p.y <= gh || (p.onGround && p.vy<=0 && p.y-gh<0.32)) {
       if (!p.onGround && p.vy < -5.5) {
         p.landDip = clamp(-p.vy * 0.016, 0.05, 0.22);
         sfx.footstep(false, true);
@@ -1510,32 +1607,25 @@ function updatePlayerVehicle(dt) {
   v.boost = turbo;
   v.braking = throttle < 0 || handbrake;
 
-  // Off-road slope factor on hills/mountain dirt trails
+  // Allow tyres to regain traction after a collision or landing.
   const onPaved = isOnRoad(v.x, v.z, 2.5);
   const surfaceMul = sp.isBoat ? 1.0 : (onPaved && onPaved.type === 'asphalt') ? 1.0 : sp.isOffroad ? 0.96 : 0.78;
-  const topSpd = sp.maxSpd * surfaceMul * (turbo ? 1.24 : 1.0);
-  const accel = sp.accel * (turbo ? 1.38 : 1.0);
+  const traction=!v.airborne && !(v.recovery>0);
+  const power=enginePower(v);
+  if(traction) stepDrive(v,power?throttle:0,handbrake,turbo && power>.8,surfaceMul*power,dt);
 
-  if (throttle !== 0) {
-    v.speed += throttle * accel * dt;
-  } else {
-    v.speed *= Math.pow(sp.isBoat ? 0.25 : 0.14, dt);
-  }
-  if (handbrake) v.speed *= Math.pow(0.05, dt);
-  v.speed = clamp(v.speed, -sp.maxSpd * 0.38, topSpd);
-
-  const steerSpeed = sp.isMoto ? 3.2 : sp.isBoat ? 1.85 : 2.5;
-  v.steer += (steerIn - v.steer) * Math.min(1, dt * 8.5);
+  const steerSpeed = (sp.isMoto ? 3.2 : sp.isBoat ? 1.85 : 2.5) / (1+Math.abs(v.speed)*0.035);
+  v.steer += (steerIn - v.steer) * (1-Math.exp(-dt*10));
   const turnFactor = sp.isBoat
     ? clamp(Math.abs(v.speed) / 8 + 0.35, 0.35, 1.1)
     : clamp(Math.abs(v.speed) / 7, 0, 1);
   const dirSign = v.speed >= -0.2 ? 1 : -1;
-  v.yaw += v.steer * steerSpeed * turnFactor * dirSign * (handbrake ? 1.38 : 1.0) * dt;
+  if(traction) v.yaw += v.steer * steerSpeed * turnFactor * dirSign * (handbrake ? 1.38 : 1.0) * dt;
 
   const fwdX = Math.sin(v.yaw), fwdZ = Math.cos(v.yaw);
-  const grip = sp.isBoat ? 2.6 : (handbrake ? 1.8 : 7.5 * (sp.grip || 1.0));
-  v.vx += (fwdX * v.speed - v.vx) * Math.min(1, dt * grip);
-  v.vz += (fwdZ * v.speed - v.vz) * Math.min(1, dt * grip);
+  const grip = !traction ? 0 : sp.isBoat ? 4.8 : (handbrake ? 4.5 : (Math.abs(v.speed)<7 ? 24 : 11) * sp.grip);
+  v.vx += (fwdX * v.speed - v.vx) * (1-Math.exp(-dt*grip));
+  v.vz += (fwdZ * v.speed - v.vz) * (1-Math.exp(-dt*grip));
 
   const nextX = v.x + v.vx * dt;
   const nextZ = v.z + v.vz * dt;
@@ -1557,23 +1647,9 @@ function updatePlayerVehicle(dt) {
       vfx.spawnWaterSpray(v.x - fwdX * 3.1, OCEAN_Y, v.z - fwdZ * 3.1, -v.vx * 0.25, -v.vz * 0.25);
     }
   } else {
-    v.x = nextX;
-    v.z = nextZ;
-    v.vy -= 26 * dt;
-    v.y += v.vy * dt;
-
-    const hitWall = world.resolveCollision(v, v.spec.w * 0.55, false);
-    if (hitWall && Math.abs(v.speed) > 10 && v.crashCd <= 0) {
-      v.crashCd = 0.65;
-      v.hp -= Math.abs(v.speed) * 1.25;
-      v.speed *= 0.32;
-      sfx.crash();
-      state.shake = Math.min(0.65, state.shake + 0.35);
-      vfx.spawnSparks(v.x + fwdX * 2, v.y + 0.7, v.z + fwdZ * 2, 10);
-    }
-
+    moveBody(v,world,dt);
     const gh = world.getGroundHeight(v.x, v.z, v.y);
-    if (gh < OCEAN_Y - 0.85) {
+    if (gh < OCEAN_Y - 0.85 && v.y<0) {
       // Land vehicle drove into deep Pacific Ocean — water stall & safe eject!
       vfx.spawnWaterSpray(v.x, OCEAN_Y, v.z, 0, 0);
       v.speed *= 0.2;
@@ -1584,17 +1660,21 @@ function updatePlayerVehicle(dt) {
       exitVehicle(true);
       return;
     }
-    if (v.y <= gh + 0.04) {
-      v.y = gh + 0.04;
-      v.vy = 0;
-    }
+
   }
 
-  v.wheelRot += v.speed * dt * 2.2;
+  v.wheelRot += v.speed * dt / 0.38;
 
   // Vehicle free-look auto-center smoothly while driving forward!
+  const pan=Number(!!keys.KeyJ)-Number(!!keys.KeyL);
+  const tilt=Number(!!keys.KeyI)-Number(!!keys.KeyK);
+  if(pan || tilt) {
+    p.driverYaw=clamp((p.driverYaw||0)+pan*dt*.65,-.52,.52);
+    p.driverPitch=clamp((p.driverPitch||0)+tilt*dt*.48,-.26,.26);
+  }
+  if(keys.KeyU) p.driverPitch=p.driverYaw=p.vehLookYaw=p.vehLookPitch=0;
   p.vehLookIdle += dt;
-  if (p.vehLookIdle > 1.4 && Math.abs(v.speed) > 2.5) {
+  if (!mouseDownR && p.vehLookIdle > 2.5 && Math.abs(v.speed) > 2.5) {
     p.vehLookYaw *= Math.pow(0.06, dt);
     p.vehLookPitch *= Math.pow(0.06, dt);
   }
@@ -1603,12 +1683,13 @@ function updatePlayerVehicle(dt) {
   p.x = v.x;
   p.y = v.y;
   p.z = v.z;
-  p.yaw = v.yaw;
+  p.yaw = v.yaw+Math.PI;
 
   // Pay 'n' Spray Drive-In Auto Repair & Wanted Clear!
   const gp = LANDMARKS.garage;
-  if (!sp.isBoat && dist2D(v.x, v.z, gp.x, gp.z + 6) < 4.5 && Math.abs(v.speed) < 6 && v.crashCd <= 0) {
+  if (!sp.isBoat && dist2D(v.x, v.z, gp.x, gp.z + 3) < 6.5 && Math.abs(v.speed) < 6 && v.crashCd <= 0) {
     if (v.hp < v.maxHp || state.wanted > 0 || v.burning) {
+      v.front=v.back=v.side=0;
       v.hp = v.maxHp;
       v.burning = false;
       v.burnTimer = 0;
@@ -1643,138 +1724,83 @@ function updateVehiclesAIAndCollisions(dt) {
     const v = list[i];
     if (v.crashCd > 0) v.crashCd -= dt;
 
-    if (v.dead) continue;
-
-    // Burning -> 2.5s warning fire -> dramatic explosion!
-    if (v.burning) {
-      v.burnTimer -= dt;
-      if (Math.random() < 0.7) vfx.spawnFireFlame(v.x, v.y + 1.0, v.z);
-      if (Math.random() < 0.5) vfx.spawnSmoke(v.x, v.y + 1.4, v.z, 1, 0.85);
-      if (v.burnTimer <= 0) {
-        v.dead = true;
-        v.burning = false;
-        v.visual.paintMat.color.setHex(0x1f2226);
-        if (p.vehicle === v) exitVehicle(true);
-        triggerExplosion(v.x, v.y + 0.6, v.z, 15, 38);
-        continue;
+    v.recovery=Math.max(0,(v.recovery||0)-dt);
+    if(!v.dead && v.hp<v.maxHp*.52 && Math.random()<dt*5)
+      vfx.spawnSmoke(v.x+Math.sin(v.yaw),v.y+1.1,v.z+Math.cos(v.yaw),.6,.7);
+    if(v.burning){
+      if(Math.random()<dt*26)vfx.spawnFireFlame(v.x,v.y+1,v.z);
+      if(!v.warned && v===p.vehicle){
+        ui.toast('차량 화재 · F 또는 E로 긴급 하차','#ff754a');
+        v.warned=true;
       }
-    }
+      if(tickFire(v,dt)){
+        v.visual.paintMat.color.setHex(0x211e1d);
+        if(p.vehicle===v)exitVehicle(true);
+        v.vy=4.8;
+        triggerExplosion(v.x,v.y+.6,v.z,15,38);
+      }
+    }else v.warned=false;
 
     if (v === p.vehicle) {
       entities.updateVehicleVisuals(v, state.time, v.braking, dt);
       continue;
     }
 
-    // AI Driving along Theft City road polylines (or police chase if wanted >= 1!)
-    if (v.isAi && !v.spec.isBoat) {
-      const chasing = v.spec.isPolice && state.wanted >= 1;
-      v.sirenOn = chasing;
-
-      let targetX = v.x, targetZ = v.z;
-      let targetSpd = v.aiTargetSpeed;
-
-      if (chasing) {
-        targetX = p.x; targetZ = p.z;
-        const dP = dist2D(v.x, v.z, p.x, p.z);
-        targetSpd = dP > 14 ? v.spec.maxSpd * 0.74 : 0;
-      } else if (v.route) {
-        const path = ROAD_PATHS[v.route.pathIdx];
-        if (path) {
-          const [tx, tz] = path.pts[v.route.ptIdx];
-          targetX = tx; targetZ = tz;
-          if (dist2D(v.x, v.z, tx, tz) < 8.5) {
-            v.route.ptIdx += v.route.dir;
-            if (v.route.ptIdx >= path.pts.length) { v.route.ptIdx = path.pts.length - 2; v.route.dir = -1; }
-            if (v.route.ptIdx < 0) { v.route.ptIdx = 1; v.route.dir = 1; }
-          }
-        }
+    if (v.isAi && !v.spec.isBoat && !v.deployed && !v.burning && !v.airborne && !v.recovery && v.vy<=0) {
+      const chase=v.spec.isPolice && state.wanted>=1 && state.wastedTimer<=0;
+      v.sirenOn=chase;
+      const target=chase ? searchPoint(state,v) : p;
+      const distance=driveAI(v,target,list,world,chase,dt);
+      if(chase && state.policeSpotted && v.passengers && (!p.vehicle || Math.abs(p.vehicle.speed)<4) && (distance<14 || (v.blockedTime>0.8 && distance<42))) {
+        v.speed=Math.max(0,v.speed-38*dt);
+        v.braking=true;
+        if(v.speed<0.4 && hasSight(v,p,world,list)) deployCrew(v,entities,world);
       }
-
-      // Brake gently if another vehicle or player is right ahead
-      const fwdX = Math.sin(v.yaw), fwdZ = Math.cos(v.yaw);
-      let blocked = false;
-      for (const other of list) {
-        if (other === v || other.dead) continue;
-        const dx = other.x - v.x, dz = other.z - v.z;
-        const d = Math.hypot(dx, dz);
-        if (d < 11 && (dx * fwdX + dz * fwdZ) / (d || 1) > 0.72) { blocked = true; break; }
-      }
-      if (!chasing) {
-        const dp = dist2D(p.x, p.z, v.x, v.z);
-        if (dp < 8 && ((p.x - v.x) * fwdX + (p.z - v.z) * fwdZ) / (dp || 1) > 0.7) blocked = true;
-      }
-
-      const desiredYaw = Math.atan2(targetX - v.x, targetZ - v.z);
-      const diff = angleWrap(desiredYaw - v.yaw);
-      v.steer = clamp(diff * 1.4, -1, 1);
-      v.yaw += clamp(diff, -2.1 * dt, 2.1 * dt);
-
-      const goalSpd = blocked ? 0 : targetSpd;
-      v.speed += (goalSpd - v.speed) * Math.min(1, dt * (blocked ? 5.5 : 2.2));
-      v.vx = Math.sin(v.yaw) * v.speed;
-      v.vz = Math.cos(v.yaw) * v.speed;
-      v.x += v.vx * dt;
-      v.z += v.vz * dt;
-      world.resolveCollision(v, v.spec.w * 0.55, false);
-      const gh = world.getGroundHeight(v.x, v.z, v.y);
-      if (gh > OCEAN_Y + 0.25) v.y = gh + 0.04;
-      v.wheelRot += v.speed * dt * 2.1;
-      entities.updateVehicleVisuals(v, state.time, blocked, dt);
+      entities.updateVehicleVisuals(v,state.time,v.braking,dt);
     } else {
+      if(v.deployed) v.sirenOn=state.wanted>0;
       // Parked / unoccupied vehicle coasting to rest
-      v.speed *= Math.pow(0.12, dt);
-      v.vx *= Math.pow(0.12, dt);
-      v.vz *= Math.pow(0.12, dt);
-      v.x += v.vx * dt;
-      v.z += v.vz * dt;
-      if (!v.spec.isBoat) {
-        const gh = world.getGroundHeight(v.x, v.z, v.y);
-        if (gh > OCEAN_Y + 0.1) v.y = gh + 0.04;
-      } else {
-        v.y = OCEAN_Y;
-      }
+      const drag=Math.exp(-dt*(v.airborne?.04:v.recovery?.78:2.1));
+      v.speed*=drag;v.vx*=drag;v.vz*=drag;
+      if(v.spec.isBoat){v.x+=v.vx*dt;v.z+=v.vz*dt;v.y=OCEAN_Y;}
+      else moveBody(v,world,dt);
       entities.updateVehicleVisuals(v, state.time, false, dt);
     }
   }
 
-  // Pairwise Vehicle-Vehicle Solid Collision Separation
-  for (let i = 0; i < list.length; i++) {
-    const a = list[i];
-    if (a.dead) continue;
-    const ca = getVehicleCapsules(a);
-    for (let j = i + 1; j < list.length; j++) {
-      const b = list[j];
-      if (b.dead) continue;
-      if (Math.abs(a.x - b.x) > 8 || Math.abs(a.z - b.z) > 8) continue;
-      const cb = getVehicleCapsules(b);
-      const minR = ca.r + cb.r;
-      const dx = a.x - b.x, dz = a.z - b.z;
-      const d = Math.hypot(dx, dz) || 0.01;
-      if (d < minR) {
-        const nx = dx / d, nz = dz / d;
-        const pen = (minR - d) * 0.52;
-        a.x += nx * pen; a.z += nz * pen;
-        b.x -= nx * pen; b.z -= nz * pen;
-        const relSpd = Math.hypot(a.vx - b.vx, a.vz - b.vz);
-        if (relSpd > 8 && a.crashCd <= 0 && b.crashCd <= 0) {
-          a.crashCd = b.crashCd = 0.55;
-          a.speed *= 0.45; b.speed *= 0.45;
-          if (a === p.vehicle || b === p.vehicle) {
-            sfx.crash();
-            state.shake = Math.min(0.55, state.shake + 0.25);
-            vfx.spawnSparks((a.x + b.x) * 0.5, a.y + 0.8, (a.z + b.z) * 0.5, 8);
-          }
-        }
+  // Re-project both hulls against nearby walls after each pair correction.
+  for(let pass=0;pass<3;pass++){
+    let changed=false;
+    for(let i=0;i<list.length;i++)for(let j=i+1;j<list.length;j++){
+      const a=list[i],b=list[j];
+      if(!separateCars(a,b))continue;
+      changed=true;
+      if(!a.spec.isBoat)walls(a,world.nearby(a.x,a.z,a.spec.l+a.spec.w));
+      if(!b.spec.isBoat)walls(b,world.nearby(b.x,b.z,b.spec.l+b.spec.w));
+    }
+    if(!changed)break;
+  }
+  for(const v of list){
+    if(!v.impact)continue;
+    if(v.crashCd<=0){
+      v.crashCd=.32;
+      vfx.spawnSparks(v.x,v.y+.6,v.z,10);
+      if(v===p.vehicle){
+        sfx.crash();
+        state.shake=Math.min(.85,state.shake+v.impact*.024);
+        if(v.impact>14)damagePlayer(Math.min(42,(v.impact-14)*1.25),'차량 충돌');
       }
     }
+    v.impact=0;
   }
+  if(p.vehicle) { p.x=p.vehicle.x; p.y=p.vehicle.y; p.z=p.vehicle.z; }
 }
 
 function updateRestrictedZonesAndWanted(dt) {
   const p = state.player;
   if (state.wastedTimer > 0) return;
 
-  // 1. Check Restricted Zones (Fort Mesa & Cartel Docks) with fair 3-second countdown!
+  // Only the military base has a timed alarm.
   let insideZone = null;
   for (const rz of RESTRICTED_ZONES) {
     if (Math.abs(p.x - rz.cx) < rz.rx && Math.abs(p.z - rz.cz) < rz.rz) {
@@ -1783,7 +1809,11 @@ function updateRestrictedZonesAndWanted(dt) {
     }
   }
 
-  if (insideZone) {
+  if(insideZone?.visualOnly) {
+    state.trespassZone=insideZone;
+    state.trespassTimer=0;
+    state.gangAlert=0;
+  } else if (insideZone) {
     state.trespassZone = insideZone;
     state.trespassTimer += dt;
     state.trespassWarnBeep -= dt;
@@ -1811,16 +1841,18 @@ function updateRestrictedZonesAndWanted(dt) {
 
   // 2. Wanted Level Decay & Distant Police Reinforcements
   if (state.wanted > 0) {
-    const anyCopClose = entities.npcs.some((n) => !n.dead && n.isCop && dist2D(n.x, n.z, p.x, p.z) < 48);
-    state.policeSpotted = anyCopClose || !!insideZone;
+    const anyCopClose = entities.npcs.some(n=>!n.dead && !n.exit && n.isCop && hasSight(n,p,world,entities.vehicles,-1,65)) ||
+      entities.vehicles.some(v=>v.isAi && v.passengers && !v.dead && hasSight(v,p,world,entities.vehicles,-1,65));
+    state.policeSpotted = anyCopClose || (!!insideZone && !insideZone.visualOnly);
     if (state.policeSpotted) {
-      state.wantedDecayTimer = Math.min(28, state.wantedDecayTimer + dt * 0.8);
+      recordSighting(state,p);
+      state.wantedDecayTimer = 10 + state.wanted * 3;
     } else {
       state.wantedDecayTimer -= dt;
       if (state.wantedDecayTimer <= 0) {
         state.wanted = Math.max(0, state.wanted - 1);
         state.wantedHeat = state.wanted;
-        state.wantedDecayTimer = 18;
+        state.wantedDecayTimer = 10+state.wanted*3;
         if (state.wanted === 0) {
           entities.clearChopper();
           entities.clearRoadblocks();
@@ -1831,26 +1863,35 @@ function updateRestrictedZonesAndWanted(dt) {
 
     // Spawn distant road police units if below cap (NEVER popping in player's face!)
     policeSpawnTimer -= dt;
-    const activeCops = entities.npcs.filter((n) => !n.dead && n.isCop).length;
+    const activeCops = entities.npcs.filter(n=>!n.dead && n.isCop && dist2D(n.x,n.z,p.x,p.z)<95).length +
+      entities.vehicles.reduce((sum,v)=>sum+(!v.dead && v.isAi && dist2D(v.x,v.z,p.x,p.z)<115?v.passengers:0),0);
     const targetCops = Math.min(8, 1 + state.wanted * 2);
-    if (policeSpawnTimer <= 0 && activeCops < targetCops) {
+    if (state.wanted && state.lastReport && state.time-state.lastReport.time<6 && policeSpawnTimer <= 0 && activeCops < targetCops && entities.vehicles.filter(v=>v.reinforcement && v.isAi).length<8) {
       policeSpawnTimer = Math.max(4.5, 10 - state.wanted * 1.2);
-      entities.spawnPoliceReinforcement(p, state.wanted >= 3);
+      entities.spawnPoliceReinforcement(state.lastReport, state.wanted >= 3,hidden);
     }
 
     // Police Chopper at ★4+
-    if (state.wanted >= 4 && !entities.getChopper()) entities.spawnChopper(p);
+    if (state.policeSpotted && state.wanted >= 4 && !entities.getChopper()) entities.spawnChopper(p);
     // Roadblock ahead at ★3+
     roadblockTimer -= dt;
-    if (state.wanted >= 3 && roadblockTimer <= 0 && entities.roadblocks.length < 3) {
+    if (state.policeSpotted && p.vehicle && state.wanted >= 3 && roadblockTimer <= 0 && entities.roadblocks.length < 3) {
       roadblockTimer = 18;
       const fx = p.vehicle ? Math.sin(p.vehicle.yaw) : -Math.sin(p.yaw);
       const fz = p.vehicle ? Math.cos(p.vehicle.yaw) : -Math.cos(p.yaw);
       const rx = p.x + fx * 68, rz = p.z + fz * 68;
-      if (getTerrainHeight(rx, rz) > OCEAN_Y + 0.8) entities.spawnRoadblock(rx, rz, Math.atan2(fx, fz));
+      if (isOnRoad(rx,rz)?.type==='asphalt' && !world.trafficLights.some(l=>Math.hypot(l.x-rx,l.z-rz)<14)) entities.spawnRoadblock(rx, rz, Math.atan2(fx, fz));
     }
   }
 
+  // Retire distant backup without removing purchased or hijacked vehicles.
+  for(let i=entities.vehicles.length-1;i>=0;i--) {
+    const v=entities.vehicles[i];
+    if(v.reinforcement && v.isAi && hidden(v.x,v.z,4) && !v.burning && dist2D(p.x,p.z,v.x,v.z)>(state.wanted?155:85)) {
+      scene.remove(v.visual.root);
+      entities.vehicles.splice(i,1);
+    }
+  }
   // Update Police Chopper
   const ch = entities.getChopper();
   if (ch) {
@@ -1868,20 +1909,21 @@ function updateRestrictedZonesAndWanted(dt) {
       }
     } else {
       const orbitA = state.time * 0.55;
-      const tx = p.x + Math.cos(orbitA) * 34;
-      const tz = p.z + Math.sin(orbitA) * 34;
+      const center=searchPoint(state,ch);
+      const tx = center.x + Math.cos(orbitA) * 34;
+      const tz = center.z + Math.sin(orbitA) * 34;
       const ty = Math.max(30, getTerrainHeight(tx, tz) + 24);
       ch.x += (tx - ch.x) * dt * 1.4;
       ch.z += (tz - ch.z) * dt * 1.4;
       ch.y += (ty - ch.y) * dt * 1.6;
-      ch.yaw = Math.atan2(p.x - ch.x, p.z - ch.z);
+      ch.yaw = Math.atan2(center.x - ch.x, center.z - ch.z);
       ch.visual.group.position.set(ch.x, ch.y, ch.z);
       ch.visual.group.rotation.y = ch.yaw;
       ch.fireCd -= dt;
-      if (ch.fireCd <= 0 && dist2D(ch.x, ch.z, p.x, p.z) < 52) {
+      if (state.policeSpotted && ch.fireCd <= 0 && hasSight(ch,p,world,entities.vehicles,-1,52)) {
         ch.fireCd = 2.0;
         vfx.spawnTracer(ch.x, ch.y - 1.2, ch.z, p.x + (Math.random() - 0.5) * 3, p.y + 1, p.z + (Math.random() - 0.5) * 3, 0xf87171);
-        if (Math.random() < 0.35) damagePlayer(7, '경찰 헬기 사격');
+        if (Math.random() < 0.35) damagePlayer(7, '경찰 헬기 사격',ch);
       }
     }
   }
@@ -1895,6 +1937,31 @@ function updateNPCs(dt) {
   for (let i = list.length - 1; i >= 0; i--) {
     const n = list[i];
 
+    if(rideStep(n,world,dt,state.time)) continue;
+    if(n.resident && (n.dead || n.ragdollTimer>0 || n.panicTimer>0 || (n.isCop && state.wanted))) releaseActivity(n);
+    if(n.exit) {
+      stepExit(n,dt,state.time);
+      continue;
+    }
+    if(n.reinforcement && hidden(n.x,n.z,2) && dist2D(n.x,n.z,p.x,p.z)>(state.wanted?155:85)) {
+      scene.remove(n.rig.root);
+      list.splice(i,1);
+      continue;
+    }
+    if(n.isCop && !state.wanted) n.hostile=false;
+    if(n.shot && !n.ragdollTimer){
+      const t=n.shot.age+=dt;
+      if(n.dead||t<.38){
+        poseCharacterRig(n.rig,'shot',0,state.time,{...n.shot,fall:n.dead});
+        n.rig.root.position.set(n.x,n.y,n.z);
+        if(n.dead && (n.despawnTimer-=dt)<=0){
+          scene.remove(n.rig.root);list.splice(i,1);
+          if(!n.stationary&&!n.zoneId&&!n.reinforcement)entities.recycleNPC(p);
+        }
+        continue;
+      }
+      n.shot=null;
+    }
     // Ragdoll & Despawn
     if (n.dead || n.ragdollTimer > 0) {
       if (n.ragdollTimer > 0) n.ragdollTimer -= dt;
@@ -1914,7 +1981,7 @@ function updateNPCs(dt) {
         if (n.despawnTimer <= 0) {
           scene.remove(n.rig.root);
           list.splice(i, 1);
-          if (list.length < 34) entities.recycleNPC(p);
+          if (!n.stationary && !n.zoneId && !n.reinforcement) entities.recycleNPC(p);
         }
       }
       continue;
@@ -1922,8 +1989,7 @@ function updateNPCs(dt) {
 
     // Check vehicle hit on NPC
     if (p.vehicle && Math.abs(p.vehicle.speed) > 7.5) {
-      const dv = dist2D(n.x, n.z, p.vehicle.x, p.vehicle.z);
-      if (dv < p.vehicle.spec.w * 0.65 + 0.55 && Math.abs(n.y - p.vehicle.y) < 2.2) {
+      if (touchesCar(p.vehicle,n.x,n.z,.36) && Math.abs(n.y - p.vehicle.y) < 2.2) {
         const spd = Math.abs(p.vehicle.speed);
         entities.ragdollNPC(n, p.vehicle.vx * 0.75, 5.5 + spd * 0.2, p.vehicle.vz * 0.75, spd * 3.8);
         vfx.spawnBloodBurst(n.x, n.y, n.z, p.vehicle.vx * 0.05, p.vehicle.vz * 0.05, 1.15);
@@ -1933,51 +1999,59 @@ function updateNPCs(dt) {
     }
 
     const dP = dist2D(n.x, n.z, p.x, p.z);
-    // STRICT CAUSE-BASED ENGAGEMENT:
-    // - Cops engage ONLY if state.wanted >= 1 (or directly provoked)
-    // - Zone guards (military/gang) & bank guard engage ONLY if n.hostile === true!
-    const isEngaging =
-      (n.isCop && (state.wanted >= 1 || n.hostile)) ||
-      ((n.zoneId || n.bankGuard) && n.hostile);
-
+    if(n.isGang) {
+      const atDocks=state.trespassZone?.id===n.zoneId;
+      if(noticeIntruder(n,p,world,entities.vehicles,dt,atDocks)) {
+        n.attackCd=Math.max(n.attackCd,0.55);
+        ui.toast('카르텔 경비원에게 발각됐습니다!', '#fb923c');
+      }
+      if(atDocks) state.gangAlert=Math.max(state.gangAlert,n.hostile?1:n.suspicion);
+    }
+    const isEngaging=(n.isCop && state.wanted>=1) || ((n.zoneId || n.bankGuard) && n.hostile);
     if (isEngaging && state.wastedTimer <= 0 && dP < 75) {
-      if (n.isCop && !p.vehicle) nearestCopFootDist = Math.min(nearestCopFootDist, dP);
-      const aimYaw = Math.atan2(p.x - n.x, p.z - n.z);
+      const sees=n.isGang ? n.seesPlayer : hasSight(n,p,world,entities.vehicles,-1,n.isCop ? 65 : 75);
+      const target=sees ? p : n.isCop ? searchPoint(state,n) : n.lastSeen || n;
+      const arrest=n.isCop && state.wanted===1;
+      if (n.isCop && !p.vehicle && sees) nearestCopFootDist = Math.min(nearestCopFootDist, dP);
+      const aimYaw = Math.atan2(target.x - n.x, target.z - n.z);
       n.yaw = aimYaw;
 
       const engageRange = n.isMilitary || n.isSwat ? 36 : n.isGang ? 30 : 26;
-      if (dP > engageRange * 0.65) {
+      if (sees ? dP>(arrest ? 1.6 : engageRange*0.65) : dist2D(n.x,n.z,target.x,target.z)>1.2) {
         const spd = n.isSwat || n.isMilitary ? 5.6 : 5.1;
         n.vx = Math.sin(aimYaw) * spd;
         n.vz = Math.cos(aimYaw) * spd;
         n.x += n.vx * dt; n.z += n.vz * dt;
         world.resolveCollision(n, 0.45, false);
         n.walkPhase += dt * 10;
-        poseCharacterRig(n.rig, 'run', n.walkPhase, state.time, { aim: true });
+        poseCharacterRig(n.rig, 'run', n.walkPhase, state.time, { aim: sees });
       } else {
         poseCharacterRig(n.rig, 'aim', 0, state.time, { aim: true });
       }
 
       // Line-of-sight ranged fire (fair accuracy & damage!)
-      n.attackCd -= dt;
-      if (n.attackCd <= 0 && dP < engageRange) {
+      if(sees) n.attackCd-=dt;
+      else n.attackCd=Math.max(n.attackCd,0.45);
+      if (!arrest && sees && n.attackCd <= 0 && dP < engageRange) {
         n.attackCd = n.isMilitary || n.isSwat ? 0.65 : n.isGang ? 0.85 : 1.05;
-        const los = world.raycastWorld(n.x, n.y + 1.4, n.z, (p.x - n.x) / dP, (p.y + 1.2 - (n.y + 1.4)) / dP, (p.z - n.z) / dP, dP);
-        if (los >= dP - 1.2) {
-          vfx.spawnTracer(n.x, n.y + 1.35, n.z, p.x + (Math.random() - 0.5) * 1.4, p.y + 1.2, p.z + (Math.random() - 0.5) * 1.4, 0xff7b54);
-          if (dP < 36) sfx.pistol();
-          const hitChance = clamp(0.52 - dP * 0.008 - (p.vehicle ? 0.22 : 0), 0.14, 0.52);
-          if (Math.random() < hitChance) {
-            const dmg = n.isSwat || n.isMilitary ? 10 : n.isGang ? 8 : 6;
-            const src = n.isMilitary ? '포트 메사 군인 사격' : n.isGang ? '카르텔 무장 사격' : 'TCPD 경찰 사격';
-            damagePlayer(dmg, src);
-          }
+        vfx.spawnTracer(n.x, n.y + 1.35, n.z, p.x + (Math.random() - 0.5) * 1.4, p.y + 1.2, p.z + (Math.random() - 0.5) * 1.4, 0xff7b54);
+        if (dP < 36) sfx.pistol();
+        const hitChance = clamp(0.52 - dP * 0.008 - (p.vehicle ? 0.22 : 0), 0.14, 0.52);
+        if (Math.random() < hitChance) {
+          const dmg = n.isSwat || n.isMilitary ? 10 : n.isGang ? 8 : 6;
+          const src = n.isMilitary ? '포트 메사 군인 사격' : n.isGang ? '카르텔 무장 사격' : 'TCPD 경찰 사격';
+          damagePlayer(dmg, src,n);
         }
       }
+    } else if(n.callTime>0&&!n.crossing&&!n.pickup){
+      n.callTime=Math.max(0,n.callTime-dt);
+      n.activity='phone';
+      poseCharacterRig(n.rig,'phone',0,state.time,{blend:Math.min(1,n.callTime*4)});
     } else if (n.panicTimer > 0) {
       // Flee away from player
       n.panicTimer -= dt;
-      const fleeYaw = Math.atan2(n.x - p.x, n.z - p.z);
+      const origin=n.urban?.danger||n.threatOrigin||p;
+      const fleeYaw = Math.atan2(n.x-origin.x,n.z-origin.z);
       n.yaw = fleeYaw;
       n.x += Math.sin(fleeYaw) * 6.2 * dt;
       n.z += Math.cos(fleeYaw) * 6.2 * dt;
@@ -1985,23 +2059,7 @@ function updateNPCs(dt) {
       n.walkPhase += dt * 13;
       poseCharacterRig(n.rig, 'panic', n.walkPhase, state.time);
     } else if (!n.stationary) {
-      // Peaceful California stroll / guard patrol around home post
-      n.wanderTimer -= dt;
-      if (n.wanderTimer <= 0) {
-        n.wanderTimer = 2.5 + Math.random() * 4.0;
-        const backHome = dist2D(n.x, n.z, n.homeX, n.homeZ) > n.patrolR;
-        n.yaw = backHome ? Math.atan2(n.homeX - n.x, n.homeZ - n.z) : Math.random() * Math.PI * 2;
-      }
-      const stepX = n.x + Math.sin(n.yaw) * 1.9 * dt;
-      const stepZ = n.z + Math.cos(n.yaw) * 1.9 * dt;
-      if (getTerrainHeight(stepX, stepZ) > OCEAN_Y + 0.55 && !world.isPointBlocked(stepX, stepZ, 0.65, n.y + 0.5)) {
-        n.x = stepX; n.z = stepZ;
-        n.walkPhase += dt * 5.2;
-        poseCharacterRig(n.rig, 'walk', n.walkPhase, state.time);
-      } else {
-        n.yaw += Math.PI * 0.7;
-        poseCharacterRig(n.rig, 'idle', 0, state.time);
-      }
+      stroll(n,world,entities.vehicles,dt,state.time);
     } else {
       poseCharacterRig(n.rig, 'idle', 0, state.time);
     }
@@ -2024,6 +2082,9 @@ function updateNPCs(dt) {
 function updateFirstPersonCameraAndRig(dt) {
   const p = state.player;
   const baseFov = state.settings.fov;
+  const age=state.time-(p.impactTime??-1);
+  const flinch=age<.34?Math.sin(Math.PI*age/.34)*Math.exp(-age*9)*2.9:0;
+  const tilt=flinch*(p.impactSide||0)*.038;
 
   if (p.vehicle) {
     const v = p.vehicle;
@@ -2033,9 +2094,10 @@ function updateFirstPersonCameraAndRig(dt) {
     // Position cockpit & camera at vehicle's driver seat with slope pitch/roll!
     const sinY = Math.sin(v.yaw), cosY = Math.cos(v.yaw);
     const bob = sp.isBoat ? Math.sin(state.time * 2.4 + v.x * 0.08 + v.z * 0.08) * 0.11 : 0;
-    const vib = !sp.isBoat ? Math.sin(state.time * 36) * 0.008 * speedRatio : 0;
+    if(p.viewY===null || Math.abs(v.y-p.viewY)>1.5) p.viewY=v.y;
+    p.viewY+=(v.y-p.viewY)*(1-Math.exp(-17*dt));
     const seatX = v.x + sinY * sp.eyeZ;
-    const seatY = v.y + sp.eyeY + bob + vib;
+    const seatY = p.viewY + sp.eyeY + bob;
     const seatZ = v.z + cosY * sp.eyeZ;
 
     cockpitAnchor.position.set(seatX, seatY, seatZ);
@@ -2055,12 +2117,12 @@ function updateFirstPersonCameraAndRig(dt) {
     camera.rotation.order = 'YXZ';
     // Note: vehicle faces +Z when yaw=0, whereas Three.js camera looks down -Z, so add Math.PI!
     camera.rotation.set(
-      -v.pitch + p.vehLookPitch + (Math.random() - 0.5) * state.shake * 0.06,
-      v.yaw + Math.PI + p.vehLookYaw + (Math.random() - 0.5) * state.shake * 0.06,
-      -v.roll * 0.65
+      -v.pitch + (p.driverPitch||0) + p.vehLookPitch + Math.sin(state.time*26) * state.shake * 0.014,
+      v.yaw + Math.PI + (p.driverYaw||0) + p.vehLookYaw + Math.cos(state.time*22) * state.shake * 0.014,
+      -v.roll * 0.65+tilt
     );
 
-    const targetFov = clamp(baseFov + speedRatio * 17 + (v.boost ? 6 : 0), 60, 108);
+    const targetFov = clamp(baseFov + speedRatio * 8 + (v.boost ? 2 : 0), 60, 108);
     camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 7);
     camera.updateProjectionMatrix();
 
@@ -2072,20 +2134,21 @@ function updateFirstPersonCameraAndRig(dt) {
     const hSpd = Math.hypot(p.vx, p.vz);
     const moving = p.onGround && hSpd > 0.8;
     const sprinting = !!(keys.ShiftLeft || keys.ShiftRight) && moving && !p.crouched && !state.aimZoom;
-    const bobAmp = moving ? (state.aimZoom ? 0.012 : sprinting ? 0.068 : 0.036) : 0.008;
-    const bobY = Math.sin(p.walkPhase * 2) * bobAmp;
-    const bobX = Math.cos(p.walkPhase) * bobAmp * 0.55;
-
-    const shakeX = (Math.random() - 0.5) * state.shake * 0.14;
-    const shakeY = (Math.random() - 0.5) * state.shake * 0.14;
-
+    const targetBob=moving ? (state.aimZoom ? 0.002 : sprinting ? 0.023 : 0.012) : 0;
+    p.bob+=(targetBob-p.bob)*(1-Math.exp(-12*dt));
+    const bobY=Math.sin(p.walkPhase*2)*p.bob;
+    const bobX=Math.cos(p.walkPhase)*p.bob*0.45;
+    const shakeX=Math.sin(state.time*23)*state.shake*0.026;
+    const shakeY=Math.cos(state.time*31)*state.shake*0.032;
+    if(p.viewY===null || Math.abs(p.viewY-p.y)>0.8 || !p.onGround) p.viewY=p.y;
+    p.viewY+=(p.y-p.viewY)*(1-Math.exp(-22*dt));
     camera.position.set(
       p.x + Math.cos(p.yaw) * bobX + shakeX,
-      p.y + p.eyeCurH + bobY - p.landDip + shakeY,
+      p.viewY + p.eyeCurH + bobY - p.landDip + shakeY,
       p.z - Math.sin(p.yaw) * bobX
     );
     camera.rotation.order = 'YXZ';
-    camera.rotation.set(p.pitch, p.yaw, p.strafeRoll);
+    camera.rotation.set(p.pitch-flinch*.018, p.yaw, p.strafeRoll+tilt);
 
     const w = state.weapons[p.weaponIdx];
     const targetFov = state.aimZoom ? (w.zoomFov || 54) : (baseFov + (sprinting ? 6.5 : 0));
@@ -2094,15 +2157,17 @@ function updateFirstPersonCameraAndRig(dt) {
     state.speedLines = sprinting ? 0.22 : 0;
 
     // 1st-Person Weapon Viewmodel Motion (Sway, Recoil, Reload, Punch Combo, Minigun Spin!)
-    p.swayX *= Math.pow(0.002, dt);
-    p.swayY *= Math.pow(0.002, dt);
-    const adsT = state.aimZoom && w.type !== 'melee' ? 1 : 0;
+    const blend=1-Math.exp(-16*dt);
+    p.lookX*=Math.exp(-10*dt); p.lookY*=Math.exp(-10*dt);
+    p.swayX+=(p.lookX-p.swayX)*blend; p.swayY+=(p.lookY-p.swayY)*blend;
+    p.ads+=((state.aimZoom && w.type!=='melee'?1:0)-p.ads)*blend;
+    const adsT=p.ads;
     const baseX = lerp(w.id === 0 ? 0.0 : w.minigun ? 0.20 : 0.27, 0.0, adsT);
     const baseY = lerp(w.id === 0 ? -0.22 : w.minigun ? -0.34 : -0.24, -0.175, adsT);
     const baseZ = lerp(w.id === 0 ? -0.44 : -0.46, -0.34, adsT);
 
     const reloadDip = p.reloadTimer > 0 ? Math.sin((p.reloadTimer / (w.reload || 1)) * Math.PI) * 0.28 : 0;
-    const equipDip = p.equipAnim * 0.34;
+    const equipDip = flinch*.046+p.equipAnim*p.equipAnim*(3-2*p.equipAnim)*0.24;
     const kickZ = p.recoilAnim * (w.recoil || 0.2) * 0.24;
     const kickRotX = p.recoilAnim * (w.recoil || 0.2) * 0.42;
 
@@ -2114,7 +2179,7 @@ function updateFirstPersonCameraAndRig(dt) {
     fpMount.rotation.set(
       kickRotX - reloadDip * 1.1 - equipDip * 1.1,
       p.swayX * 1.8,
-      p.strafeRoll * 1.6 + (reloadDip > 0 ? 0.32 : 0)
+      p.strafeRoll * 0.8 + reloadDip * 1.1
     );
 
     // Individual Weapon Mechanical Part Animations!
@@ -2170,14 +2235,8 @@ function updateContextPromptsAndRegion() {
       }
     }
     if (!prompt) {
-      for (const v of entities.vehicles) {
-        if (v.dead) continue;
-        const lim = v.spec.isBoat ? 6.4 : 4.8;
-        if (dist2D(p.x, p.z, v.x, v.z) < lim) {
-          prompt = `[F / E] ${v.spec.label} 탑승`;
-          break;
-        }
-      }
+      const v=reachableVehicle(p);
+      if(v) prompt=`[F / E] ${v.spec.label} 탑승`;
     }
   }
   state.promptText = prompt;
@@ -2190,25 +2249,26 @@ let lastTime = performance.now();
 
 function animate(now) {
   requestAnimationFrame(animate);
-  const rawDt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+  const rawDt = Math.min(0.075, Math.max(0.001, (now - lastTime) / 1000));
   lastTime = now;
 
   // Title Screen scenic California coastal island camera flyover!
   if (!state.started) {
-    const t = now * 0.00012;
-    camera.position.set(Math.cos(t) * 190, 62, Math.sin(t) * 170 + 35);
-    camera.lookAt(0, 12, 20);
+    if(document.hidden||now-(state.titleFrame||0)<50)return;
+    state.titleFrame=now;
+    fpMount.visible = cockpitAnchor.visible = false;
+    const t = 1.09+Math.sin(now*0.00014)*0.26;
+    camera.position.set(Math.cos(t) * 175, 52, Math.sin(t) * 125 + 108);
+    camera.lookAt(-55, 15, 58);
     skyDome.position.copy(camera.position);
     world.updateWorld(now * 0.001, rawDt, state.timeMode);
     renderer.render(scene, camera);
     return;
   }
 
-  if (state.paused || state.exited) {
-    renderer.render(scene, camera);
-    return;
-  }
+  if (state.paused || state.exited || !state.pointerLocked) return;
 
+  adjustResolution(rawDt);
   const timeScale = state.wheelOpen ? 0.22 : 1.0;
   const dt = rawDt * timeScale;
   state.time += dt;
@@ -2281,21 +2341,29 @@ function animate(now) {
     }
   }
 
+  camera.updateMatrixWorld();
+  viewBounds.setFromProjectionMatrix(clipMatrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+  entities.populateNearby(p,hidden,dt);
   // Update Simulation
-  if (p.vehicle) updatePlayerVehicle(dt);
-  else updatePlayerOnFoot(dt);
-
-  updateVehiclesAIAndCollisions(dt);
+  // Cap the physics step even on slower devices.
+  const steps=Math.max(1,Math.ceil(dt*60-1e-6));
+  for(let k=0;k<steps;k++) {
+    if(p.vehicle) updatePlayerVehicle(dt/steps);
+    else updatePlayerOnFoot(dt/steps);
+    updateVehiclesAIAndCollisions(dt/steps);
+  }
   updateRestrictedZonesAndWanted(dt);
+  updateUrban(dt,p);
   updateNPCs(dt);
-  world.updateWorld(state.time, dt, state.timeMode);
+  world.updateWorld(state.time, dt, state.timeMode, p);
+
 
   vfx.updateVFX(
     dt,
     (ev, a, b, c, d, e) => {
       if (ev === 'checkRocket') {
         const r = a;
-        for (const n of entities.npcs) if (!n.dead && Math.hypot(r.x - n.x, r.y - (n.y + 1), r.z - n.z) < 1.2) return true;
+        for (const n of entities.npcs) if (!n.dead && !n.ride && Math.hypot(r.x - n.x, r.y - (n.y + 1), r.z - n.z) < 1.2) return true;
         for (const v of entities.vehicles) if (!v.dead && Math.hypot(r.x - v.x, r.y - (v.y + 1), r.z - v.z) < 2.2) return true;
         return false;
       }
@@ -2327,6 +2395,10 @@ function animate(now) {
   skyDome.position.copy(camera.position);
 
   updateFirstPersonCameraAndRig(rawDt);
+  camera.updateMatrixWorld();
+  viewBounds.setFromProjectionMatrix(clipMatrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+  for(const n of entities.npcs)if(!n.exit&&!n.ride)n.rig.root.visible=actorVisible(n,2);
+  for(const v of entities.vehicles)v.visual.root.visible=v!==p.vehicle&&actorVisible(v,Math.max(4,v.spec.l));
   updateContextPromptsAndRegion();
 
   // Continuous engine / boat / bike / siren / chopper / minigun sound synthesis

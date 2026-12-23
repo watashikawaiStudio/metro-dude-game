@@ -1,0 +1,34 @@
+{
+  "seed": 42,
+  "fixed_dt_sec": 0.25,
+  "time_scale": 60.0,
+  "worker_threads": 4,
+  "start_day": 0,
+  "start_hour": 7.5,
+  "spatial_cell_size": 32.0,
+  "enable_why_trace": true,
+  "trace_buffer_limit": 2000,
+  "lod": {
+    "lod0_enter_m": 65.0,
+    "lod0_exit_m": 78.0,
+    "lod1_enter_m": 190.0,
+    "lod1_exit_m": 220.0,
+    "lod0_cap": 150,
+    "lod1_cap": 300,
+    "lod0_grace_sec": 8.0,
+    "lod1_interval_ticks": 2
+  },
+  "events": {
+    "max_concurrent_events": 14,
+    "district_cooldown_sec": 18.0,
+    "micro_event_base_prob": 0.015,
+    "appointment_wait_timeout_sec": 300.0,
+    "queue_wait_timeout_sec": 120.0
+  },
+  "decision": {
+    "commitment_bonus": 0.14,
+    "replan_cooldown_sec": 4.0,
+    "curiosity_detour_threshold": 0.58,
+    "goap_max_depth": 6
+  }
+}

@@ -282,71 +282,204 @@ export function createTextures(renderer) {
   const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy() || 4);
   const opts = (repeat = true, srgb = true) => ({ repeat, srgb, maxAniso });
 
-  // 1. Organic Ground Terrain Detail Texture + Bump (blends with vertex biome colors!)
+  // 1. Organic Ground, Cliff & Sand Terrain Detail Texture + Bump (blends with vertex biome colors!)
   const [tdC, td] = makeCanvas(512, 512);
   {
     const rng = makeRng(55);
-    td.fillStyle = '#dcdcdc';
+    td.fillStyle = '#dad8d2';
     td.fillRect(0, 0, 512, 512);
-    for (let i = 0; i < 24000; i++) {
-      const v = 185 + Math.floor(rng() * 68);
-      td.fillStyle = `rgb(${v},${v},${v})`;
-      td.fillRect(rng() * 512, rng() * 512, 1.5 + rng() * 3.5, 1.5 + rng() * 3.5);
-    }
-    for (let i = 0; i < 40; i++) {
-      td.fillStyle = rng() < 0.5 ? 'rgba(130,130,130,0.12)' : 'rgba(255,255,255,0.12)';
+    // Soft broad organic soil/rock patches
+    for (let i = 0; i < 95; i++) {
+      const dark = rng() < 0.52;
+      td.fillStyle = dark ? 'rgba(110,104,96,0.11)' : 'rgba(255,252,244,0.10)';
       td.beginPath();
-      td.arc(rng() * 512, rng() * 512, 18 + rng() * 44, 0, Math.PI * 2);
+      td.ellipse(rng() * 512, rng() * 512, 16 + rng() * 54, 10 + rng() * 34, rng() * Math.PI, 0, Math.PI * 2);
+      td.fill();
+    }
+    // Subtle stratified coastal rock & soil micro-streaks
+    for (let i = 0; i < 240; i++) {
+      const x = rng() * 512, y = rng() * 512;
+      td.strokeStyle = rng() < 0.5 ? 'rgba(95,90,82,0.12)' : 'rgba(248,244,234,0.10)';
+      td.lineWidth = 1 + rng() * 2.5;
+      td.beginPath();
+      td.moveTo(x, y);
+      td.lineTo(x + 12 + rng() * 36, y + (rng() - 0.5) * 8);
+      td.stroke();
+    }
+    // Fine natural mineral / sand / turf grain
+    for (let i = 0; i < 28000; i++) {
+      const v = 178 + Math.floor(rng() * 76);
+      td.fillStyle = `rgb(${v},${v - 1},${v - 3})`;
+      td.fillRect(rng() * 512, rng() * 512, 1.2 + rng() * 2.8, 1.2 + rng() * 2.8);
+    }
+    // Crisp small pebbles & rock flecks
+    for (let i = 0; i < 650; i++) {
+      const v = rng() < 0.55 ? 148 + Math.floor(rng() * 32) : 226 + Math.floor(rng() * 26);
+      td.fillStyle = `rgba(${v},${v - 2},${v - 5},0.55)`;
+      td.beginPath();
+      td.arc(rng() * 512, rng() * 512, 0.9 + rng() * 2.1, 0, Math.PI * 2);
       td.fill();
     }
   }
   const terrainDetailTex = finishTex(tdC, opts(true, true));
-  const terrainBumpTex = makeBumpFromCanvas(tdC, 1.8, maxAniso);
+  const terrainBumpTex = makeBumpFromCanvas(tdC, 2.2, maxAniso);
 
-  // 2. Refined Asphalt + Bump
+  // 2. Refined Asphalt + Bump (mineral aggregate, hairline cracks, wheel-path polish)
   const [asphC, asph] = makeCanvas(512, 512);
   {
     const rng = makeRng(101);
-    asph.fillStyle = '#343a44';
+    asph.fillStyle = '#323740';
     asph.fillRect(0, 0, 512, 512);
-    for (let i = 0; i < 22000; i++) {
-      const v = 38 + Math.floor(rng() * 38);
-      asph.fillStyle = `rgb(${v},${v + 2},${v + 6})`;
-      asph.fillRect(rng() * 512, rng() * 512, 1.2 + rng() * 2.4, 1.2 + rng() * 2.4);
-    }
-    for (let i = 0; i < 12; i++) {
-      asph.fillStyle = 'rgba(20,24,30,0.20)';
+    // Subtle weathered patches & repairs
+    for (let i = 0; i < 18; i++) {
+      asph.fillStyle = rng() < 0.5 ? 'rgba(18,22,28,0.22)' : 'rgba(68,74,84,0.14)';
       asph.beginPath();
-      asph.ellipse(rng() * 512, rng() * 512, 24 + rng() * 52, 12 + rng() * 28, rng() * 3, 0, Math.PI * 2);
+      asph.ellipse(rng() * 512, rng() * 512, 26 + rng() * 60, 14 + rng() * 34, rng() * 3, 0, Math.PI * 2);
       asph.fill();
+    }
+    // Multi-scale mineral aggregate grain
+    for (let i = 0; i < 28000; i++) {
+      const v = 34 + Math.floor(rng() * 48);
+      asph.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
+      asph.fillRect(rng() * 512, rng() * 512, 1.0 + rng() * 2.2, 1.0 + rng() * 2.2);
+    }
+    // Brighter quartz flecks for sun-baked California asphalt
+    for (let i = 0; i < 1800; i++) {
+      const v = 90 + Math.floor(rng() * 45);
+      asph.fillStyle = `rgba(${v},${v + 1},${v + 3},0.35)`;
+      asph.fillRect(rng() * 512, rng() * 512, 1.2, 1.2);
+    }
+    // Subtle hairline tar-sealed cracks
+    asph.strokeStyle = 'rgba(16,18,22,0.45)';
+    for (let c = 0; c < 6; c++) {
+      asph.lineWidth = 1 + rng() * 1.1;
+      asph.beginPath();
+      let cx = rng() * 512, cy = rng() * 512;
+      asph.moveTo(cx, cy);
+      for (let s = 0; s < 6; s++) {
+        cx += (rng() - 0.5) * 38;
+        cy += 10 + rng() * 24;
+        asph.lineTo(cx, cy);
+      }
+      asph.stroke();
     }
   }
   const asphaltTex = finishTex(asphC, opts(true, true));
-  const asphaltBumpTex = makeBumpFromCanvas(asphC, 1.6, maxAniso);
+  const asphaltBumpTex = makeBumpFromCanvas(asphC, 1.85, maxAniso);
 
-  // 3. California Avenue Road Texture
+  // 3. California 4-Lane Boulevard & 2-Lane Urban Street Textures (with tire wear, Botts dots, bike-lane edge lines)
+  let texturesTwo;
   const [roadC, road] = makeCanvas(512, 512);
   {
+    const rng = makeRng(137);
     road.drawImage(asphC, 0, 0);
-    road.fillStyle = 'rgba(22,26,32,0.24)';
-    road.fillRect(72, 0, 58, 512);
-    road.fillRect(382, 0, 58, 512);
-    // Double yellow California centerline
-    road.fillStyle = '#f5c52b';
-    road.fillRect(246, 0, 7, 512);
-    road.fillRect(259, 0, 7, 512);
-    // Outer white shoulder lines
-    road.fillStyle = 'rgba(244,247,252,0.88)';
-    road.fillRect(18, 0, 6, 512);
-    road.fillRect(488, 0, 6, 512);
-    // Dashed lane markers
-    road.fillStyle = 'rgba(242,245,250,0.75)';
+    // Subtle gutter-side darkening/wear
+    for (const [gx, gw] of [[0, 28], [484, 28]]) {
+      const gr = road.createLinearGradient(gx, 0, gx + gw, 0);
+      gr.addColorStop(gx === 0 ? 0 : 1, 'rgba(16,18,22,0.34)');
+      gr.addColorStop(gx === 0 ? 1 : 0, 'rgba(16,18,22,0)');
+      road.fillStyle = gr;
+      road.fillRect(gx, 0, gw, 512);
+    }
+    // Draw 2-lane urban texture first
+    const [twoC, two] = makeCanvas(512, 512);
+    two.drawImage(roadC, 0, 0);
+    // Subtle wheel-path tire polish for 2 lanes
+    two.fillStyle = 'rgba(20,24,30,0.22)';
+    two.fillRect(88, 0, 42, 512);
+    two.fillRect(156, 0, 42, 512);
+    two.fillRect(314, 0, 42, 512);
+    two.fillRect(382, 0, 42, 512);
+    // Double yellow California centerline + raised yellow Botts' dots
+    two.fillStyle = '#f2be26';
+    two.fillRect(245, 0, 7, 512);
+    two.fillRect(260, 0, 7, 512);
+    two.fillStyle = '#ffe58a';
+    for (let y = 16; y < 512; y += 48) {
+      two.beginPath(); two.arc(256, y, 2.6, 0, Math.PI * 2); two.fill();
+    }
+    // Crisp white outer edge lines (bike/parking edge)
+    two.fillStyle = 'rgba(242,245,248,0.88)';
+    two.fillRect(22, 0, 6, 512);
+    two.fillRect(484, 0, 6, 512);
+    texturesTwo = finishTex(twoC, opts(true, true));
+
+    // 4-lane Boulevard wheel tracks
+    road.fillStyle = 'rgba(20,24,30,0.24)';
+    for (const lx of [58, 102, 166, 204, 290, 328, 392, 436]) {
+      road.fillRect(lx, 0, 22, 512);
+    }
+    // Slight wear speckles on markings
+    const addStripeWear = (ctx, x, y, w, h) => {
+      for (let i = 0; i < 40; i++) {
+        ctx.fillStyle = `rgba(52,58,68,${0.08 + rng() * 0.14})`;
+        ctx.fillRect(x + rng() * w, y + rng() * h, 1.5 + rng() * 2, 2 + rng() * 4);
+      }
+    };
+    // Double yellow California centerline + median Botts' dots
+    road.fillStyle = '#f5c22b';
+    road.fillRect(244, 0, 8, 512);
+    road.fillRect(260, 0, 8, 512);
+    road.fillStyle = '#ffe899';
+    for (let y = 20; y < 512; y += 42) {
+      road.beginPath(); road.arc(256, y, 2.8, 0, Math.PI * 2); road.fill();
+    }
+    // Outer white edge lines
+    road.fillStyle = 'rgba(244,247,252,0.90)';
+    road.fillRect(18, 0, 7, 512);
+    road.fillRect(487, 0, 7, 512);
+    // Dashed white lane dividers + reflective white Botts' dots
+    road.fillStyle = 'rgba(242,245,250,0.82)';
     for (let y = 16; y < 512; y += 96) {
-      road.fillRect(132, y, 5, 46);
-      road.fillRect(375, y, 5, 46);
+      road.fillRect(132, y, 6, 48);
+      road.fillRect(374, y, 6, 48);
+      addStripeWear(road, 132, y, 6, 48);
+      addStripeWear(road, 374, y, 6, 48);
+      road.fillStyle = 'rgba(255,255,255,0.92)';
+      road.beginPath(); road.arc(135, y + 72, 2.5, 0, Math.PI * 2); road.fill();
+      road.beginPath(); road.arc(377, y + 72, 2.5, 0, Math.PI * 2); road.fill();
+      road.fillStyle = 'rgba(242,245,250,0.82)';
     }
   }
   const roadAvenueTex = finishTex(roadC, opts(true, true));
+
+  // 3b. Pacific Coast Highway / Mountain Road Texture (shoulders + rumble strips + double yellow)
+  const [hwC, hw] = makeCanvas(512, 512);
+  {
+    hw.drawImage(asphC, 0, 0);
+    // Slightly darker, weathered highway tarmac
+    hw.fillStyle = 'rgba(20,24,30,0.18)';
+    hw.fillRect(0, 0, 512, 512);
+    // Lighter dust-dusted paved outer shoulders
+    hw.fillStyle = 'rgba(130,124,112,0.16)';
+    hw.fillRect(0, 0, 44, 512);
+    hw.fillRect(468, 0, 44, 512);
+    // Subtle milled shoulder rumble strips outside fog lines
+    hw.fillStyle = 'rgba(16,18,22,0.48)';
+    for (let y = 8; y < 512; y += 16) {
+      hw.fillRect(16, y, 16, 6);
+      hw.fillRect(480, y, 16, 6);
+    }
+    // Tire tracks
+    hw.fillStyle = 'rgba(16,20,26,0.22)';
+    hw.fillRect(98, 0, 36, 512);
+    hw.fillRect(168, 0, 36, 512);
+    hw.fillRect(308, 0, 36, 512);
+    hw.fillRect(378, 0, 36, 512);
+    // Crisp bright white fog lines
+    hw.fillStyle = 'rgba(246,248,252,0.92)';
+    hw.fillRect(40, 0, 9, 512);
+    hw.fillRect(463, 0, 9, 512);
+    // Double yellow California centerline
+    hw.fillStyle = '#f2be26';
+    hw.fillRect(244, 0, 8, 512);
+    hw.fillRect(260, 0, 8, 512);
+    hw.fillStyle = '#ffe588';
+    for (let y = 24; y < 512; y += 64) {
+      hw.beginPath(); hw.arc(256, y, 2.5, 0, Math.PI * 2); hw.fill();
+    }
+  }
+  const highwayTex = finishTex(hwC, opts(true, true));
 
   // 4. Mountain Dirt Trail Texture + Bump
   const [drC, dr] = makeCanvas(512, 512);
@@ -374,27 +507,157 @@ export function createTextures(renderer) {
   const dirtRoadTex = finishTex(drC, opts(true, true));
   const dirtBumpTex = makeBumpFromCanvas(drC, 1.8, maxAniso);
 
-  // 5. Warm Concrete Sidewalk + Bump
+  // 5. Warm Sunlit Southern California Brushed Concrete Sidewalk + Bump
   const [swC, sw] = makeCanvas(512, 512);
   {
     const rng = makeRng(202);
-    sw.fillStyle = '#d6d2c8';
+    sw.fillStyle = '#dcd6ca';
     sw.fillRect(0, 0, 512, 512);
-    for (let i = 0; i < 9000; i++) {
-      const v = 198 + Math.floor(rng() * 30);
-      sw.fillStyle = `rgb(${v},${v - 2},${v - 8})`;
-      sw.fillRect(rng() * 512, rng() * 512, 2, 2);
+    // Subtle per-slab tone variation (4x4 slabs)
+    for (let ry = 0; ry < 4; ry++) {
+      for (let cx = 0; cx < 4; cx++) {
+        const d = Math.floor((rng() - 0.5) * 14);
+        sw.fillStyle = `rgb(${219 + d},${213 + d},${201 + d})`;
+        sw.fillRect(cx * 128, ry * 128, 128, 128);
+      }
     }
-    sw.strokeStyle = 'rgba(115,110,100,0.45)';
-    sw.lineWidth = 3;
+    // Fine broom-finish horizontal streaks
+    for (let y = 0; y < 512; y += 2) {
+      sw.fillStyle = rng() < 0.5 ? 'rgba(255,253,248,0.08)' : 'rgba(130,124,114,0.07)';
+      sw.fillRect(0, y, 512, 1);
+    }
+    // Mineral speckle grain
+    for (let i = 0; i < 14000; i++) {
+      const v = 192 + Math.floor(rng() * 44);
+      sw.fillStyle = `rgb(${v},${v - 4},${v - 11})`;
+      sw.fillRect(rng() * 512, rng() * 512, 1.6, 1.6);
+    }
+    // Expansion joints + crisp highlight lip
     for (let k = 0; k <= 4; k++) {
       const p = k * 128;
+      sw.strokeStyle = 'rgba(105,100,90,0.52)';
+      sw.lineWidth = 3;
       sw.beginPath(); sw.moveTo(p, 0); sw.lineTo(p, 512); sw.stroke();
       sw.beginPath(); sw.moveTo(0, p); sw.lineTo(512, p); sw.stroke();
+      sw.strokeStyle = 'rgba(255,252,245,0.38)';
+      sw.lineWidth = 1.5;
+      sw.beginPath(); sw.moveTo(p + 2, 0); sw.lineTo(p + 2, 512); sw.stroke();
+      sw.beginPath(); sw.moveTo(0, p + 2); sw.lineTo(512, p + 2); sw.stroke();
     }
+    // Subtle outer bevel edge shadow along V/U boundaries
+    sw.strokeStyle = 'rgba(85,80,72,0.18)';
+    sw.lineWidth = 6;
+    sw.strokeRect(0, 0, 512, 512);
   }
   const sidewalkTex = finishTex(swC, opts(true, true));
-  const sidewalkBumpTex = makeBumpFromCanvas(swC, 1.4, maxAniso);
+  const sidewalkBumpTex = makeBumpFromCanvas(swC, 1.65, maxAniso);
+
+  // 5b. Concrete Curbstone, Red Fire-Lane Curb, Drainage Gutter, ADA Tactile Pad & Coastal Timber Boardwalk
+  function makeCurbCanvas(baseRGB, paintRed = false) {
+    const [c, g] = makeCanvas(512, 128);
+    const rng = makeRng(paintRed ? 411 : 409);
+    g.fillStyle = `rgb(${baseRGB[0]},${baseRGB[1]},${baseRGB[2]})`;
+    g.fillRect(0, 0, 512, 128);
+    for (let i = 0; i < 4500; i++) {
+      const d = Math.floor((rng() - 0.5) * 28);
+      g.fillStyle = `rgba(${baseRGB[0] + d},${baseRGB[1] + d},${baseRGB[2] + d},0.45)`;
+      g.fillRect(rng() * 512, rng() * 128, 2, 2);
+    }
+    // Bottom gutter grime gradient
+    const gr = g.createLinearGradient(0, 0, 0, 128);
+    gr.addColorStop(0, paintRed ? 'rgba(255,220,210,0.14)' : 'rgba(255,252,246,0.16)');
+    gr.addColorStop(0.75, 'rgba(60,55,48,0.0)');
+    gr.addColorStop(1, 'rgba(42,38,34,0.34)');
+    g.fillStyle = gr; g.fillRect(0, 0, 512, 128);
+    // Scuffed chips on red paint
+    if (paintRed) {
+      for (let i = 0; i < 65; i++) {
+        g.fillStyle = `rgba(196,190,178,${0.18 + rng() * 0.25})`;
+        g.fillRect(rng() * 512, rng() * 128, 3 + rng() * 10, 2 + rng() * 5);
+      }
+    }
+    // Vertical stone expansion joints every 128px
+    g.strokeStyle = 'rgba(60,55,48,0.52)';
+    g.lineWidth = 3;
+    for (let x = 0; x <= 512; x += 128) {
+      g.beginPath(); g.moveTo(x, 0); g.lineTo(x, 128); g.stroke();
+    }
+    return finishTex(c, opts(true, true));
+  }
+  const curbTex = makeCurbCanvas([204, 198, 186], false);
+  const curbRedTex = makeCurbCanvas([196, 59, 51], true);
+
+  const [gtC, gt] = makeCanvas(256, 256);
+  {
+    const rng = makeRng(421);
+    gt.fillStyle = '#beb8ac';
+    gt.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 4000; i++) {
+      const v = 165 + Math.floor(rng() * 42);
+      gt.fillStyle = `rgb(${v},${v - 4},${v - 11})`;
+      gt.fillRect(rng() * 256, rng() * 256, 2, 2);
+    }
+    // Gutter asphalt-side darkening & center drainage flow seam
+    const gr = gt.createLinearGradient(0, 0, 256, 0);
+    gr.addColorStop(0, 'rgba(34,38,44,0.34)');
+    gr.addColorStop(0.28, 'rgba(70,68,62,0.08)');
+    gr.addColorStop(0.8, 'rgba(255,252,245,0.08)');
+    gr.addColorStop(1, 'rgba(60,56,50,0.28)');
+    gt.fillStyle = gr; gt.fillRect(0, 0, 256, 256);
+    gt.strokeStyle = 'rgba(78,74,66,0.42)';
+    gt.lineWidth = 3;
+    gt.beginPath(); gt.moveTo(0, 128); gt.lineTo(256, 128); gt.stroke();
+  }
+  const gutterTex = finishTex(gtC, opts(true, true));
+
+  // Yellow ADA truncated-dome tactile warning pad
+  const [tcC, tc] = makeCanvas(256, 128);
+  {
+    tc.fillStyle = '#eab308';
+    tc.fillRect(0, 0, 256, 128);
+    tc.strokeStyle = '#ca8a04';
+    tc.lineWidth = 6;
+    tc.strokeRect(3, 3, 250, 122);
+    for (let y = 16; y < 120; y += 20) {
+      for (let x = 16; x < 248; x += 20) {
+        tc.fillStyle = '#a16207';
+        tc.beginPath(); tc.arc(x + 1, y + 1.5, 5.2, 0, Math.PI * 2); tc.fill();
+        tc.fillStyle = '#fde047';
+        tc.beginPath(); tc.arc(x, y, 4.6, 0, Math.PI * 2); tc.fill();
+      }
+    }
+  }
+  const tactileTex = finishTex(tcC, opts(false, true));
+
+  // Sun-bleached California Coastal Timber Boardwalk + Bump
+  const [bwC, bw] = makeCanvas(512, 512);
+  {
+    const rng = makeRng(431);
+    bw.fillStyle = '#c4a67d';
+    bw.fillRect(0, 0, 512, 512);
+    const plankH = 32;
+    for (let y = 0; y < 512; y += plankH) {
+      const d = Math.floor((rng() - 0.5) * 24);
+      bw.fillStyle = `rgb(${194 + d},${162 + Math.floor(d * 0.85)},${120 + Math.floor(d * 0.7)})`;
+      bw.fillRect(0, y + 2, 512, plankH - 4);
+      // Subtle wood grain lines
+      for (let g = 0; g < 6; g++) {
+        bw.fillStyle = rng() < 0.5 ? 'rgba(110,82,52,0.12)' : 'rgba(245,232,210,0.12)';
+        bw.fillRect(0, y + 4 + rng() * (plankH - 8), 512, 1.5);
+      }
+      // Gap seam between planks
+      bw.fillStyle = '#5c4630';
+      bw.fillRect(0, y, 512, 2.5);
+      // Nail heads along stringer lines
+      bw.fillStyle = '#47392d';
+      for (const nx of [44, 256, 468]) {
+        bw.beginPath(); bw.arc(nx, y + 10, 2, 0, Math.PI * 2); bw.fill();
+        bw.beginPath(); bw.arc(nx, y + 22, 2, 0, Math.PI * 2); bw.fill();
+      }
+    }
+  }
+  const boardwalkTex = finishTex(bwC, opts(true, true));
+  const boardwalkBumpTex = makeBumpFromCanvas(bwC, 1.9, maxAniso);
 
   // 6. Terracotta Spanish Roof Tiles + Bump (Iconic California & GTA SA/VC!)
   const [trC, tr] = makeCanvas(512, 512);
@@ -691,12 +954,44 @@ export function createTextures(renderer) {
   }
   const fenceTex = finishTex(fnC, opts(true, true));
 
-  // Crosswalk
-  const [cwC, cw] = makeCanvas(256, 64);
-  cw.clearRect(0, 0, 256, 64);
-  cw.fillStyle = 'rgba(245,247,250,0.92)';
-  for (let x = 12; x < 246; x += 30) cw.fillRect(x, 4, 16, 56);
+  // Crosswalk (High-visibility California continental thermoplastic stripes)
+  const [cwC, cw] = makeCanvas(512, 128);
+  {
+    const rng = makeRng(441);
+    cw.clearRect(0, 0, 512, 128);
+    // Thin top & bottom guide border + bold ladder bars
+    cw.fillStyle = 'rgba(246,248,252,0.94)';
+    cw.fillRect(0, 4, 512, 6);
+    cw.fillRect(0, 118, 512, 6);
+    for (let x = 18; x < 498; x += 58) {
+      cw.fillRect(x, 12, 32, 104);
+      // Subtle tire wear scuffs
+      for (let i = 0; i < 18; i++) {
+        cw.fillStyle = `rgba(52,58,68,${0.06 + rng() * 0.14})`;
+        cw.fillRect(x + rng() * 32, 12 + rng() * 104, 2 + rng() * 4, 6 + rng() * 14);
+      }
+      cw.fillStyle = 'rgba(246,248,252,0.94)';
+    }
+  }
   const crosswalkTex = finishTex(cwC, opts(false, true));
+
+  // Painted white straight lane arrow for signalized intersection approaches
+  const [arC, ar] = makeCanvas(128, 256);
+  {
+    ar.clearRect(0, 0, 128, 256);
+    ar.fillStyle = 'rgba(244,247,252,0.90)';
+    ar.beginPath();
+    ar.moveTo(64, 18);
+    ar.lineTo(106, 104);
+    ar.lineTo(78, 104);
+    ar.lineTo(78, 238);
+    ar.lineTo(50, 238);
+    ar.lineTo(50, 104);
+    ar.lineTo(22, 104);
+    ar.closePath();
+    ar.fill();
+  }
+  const laneArrowTex = finishTex(arC, opts(false, true));
 
   // Billboards
   function makeBillboard(bg1, bg2, border, l1, l2, sub, accent) {
@@ -807,8 +1102,9 @@ export function createTextures(renderer) {
 
   return {
     terrainDetailTex, terrainBumpTex,
-    asphaltTex, asphaltBumpTex, roadAvenueTex, dirtRoadTex, dirtBumpTex,
-    sidewalkTex, sidewalkBumpTex, crosswalkTex,
+    asphaltTex, asphaltBumpTex, texturesTwo, roadAvenueTex, highwayTex, dirtRoadTex, dirtBumpTex,
+    sidewalkTex, sidewalkBumpTex, curbTex, curbRedTex, gutterTex, tactileTex,
+    boardwalkTex, boardwalkBumpTex, crosswalkTex, laneArrowTex,
     terracottaTex, terracottaBumpTex,
     glassTower, spanishVilla, coralDeco, coastalCondo, redBrick,
     stuccoWarmTex, stuccoBumpTex, retailStorefront,
