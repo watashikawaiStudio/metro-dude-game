@@ -56,6 +56,7 @@ export const LANDMARKS = {
   cityHall:   { x: -680, z: 165,  arrivalOffset: 0, name: '빅 에코 시청 광장', sub: 'CITY HALL PLAZA' },
   pinehill:   { x: -790, z: -420, arrivalOffset: 0, name: '파인힐 주거지',     sub: 'PINEHILL TERRACE' },
   cliffside:  { x: -1340, z: 649, arrivalOffset: 0, name: '클리프사이드 전망', sub: 'CLIFFSIDE BLUFFS' },
+  helipad:    { x: 112,  z: 174.2, arrivalOffset: 0, yaw: Math.PI, name: '다운타운 헬리포트', sub: 'DOWNTOWN HELIPORT' },
 };
 
 // The base has an alarm. The docks rely on individual lookouts.

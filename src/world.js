@@ -177,6 +177,7 @@ export function buildWorld(scene, textures, callbacks) {
   mats.motelFacade = new THREE.MeshStandardMaterial({ map: textures.motelFacade.map, bumpMap: textures.motelFacade.bumpMap, bumpScale: 0.06, emissive: 0xffffff, emissiveMap: textures.motelFacade.emissiveMap, emissiveIntensity: 0.14, roughness: 0.76 });
   mats.solarPanel = new THREE.MeshStandardMaterial({ map: textures.solarPanelTex, roughness: 0.16, metalness: 0.72, envMapIntensity: 1.2 });
   mats.parkingLot = new THREE.MeshStandardMaterial({ map: textures.parkingTex, bumpMap: textures.asphaltBumpTex, bumpScale: 0.06, roughness: 0.88, polygonOffset: true, polygonOffsetFactor: -2 });
+  mats.helipad = new THREE.MeshStandardMaterial({ map: textures.helipadTex, bumpMap: textures.asphaltBumpTex, bumpScale: 0.05, roughness: 0.82, polygonOffset: true, polygonOffsetFactor: -2 });
   mats.sportsField = new THREE.MeshStandardMaterial({ map: textures.sportsFieldTex, roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -2 });
   mats.orchardRow = new THREE.MeshStandardMaterial({ map: textures.orchardTex, roughness: 0.92 });
   mats.steelTeal = new THREE.MeshStandardMaterial({ color: 0x1e7d7b, map: textures.containerTex, roughness: 0.46, metalness: 0.42 });
@@ -1288,6 +1289,7 @@ export function buildWorld(scene, textures, callbacks) {
 
   return {
     colliders, ramps, interiors, interactables, buildingMinimap, props, stuntRings, trafficLights, cityStats,
+    helipads: cityStats.helipads || [],
     nearby, getGroundHeight, isPointBlocked, resolveCollision, raycastWorld, updateWorld, setDetailDensity,
     syncOceanAtmosphere,
     resetVault: () => { vaultOpenTarget = 0; },

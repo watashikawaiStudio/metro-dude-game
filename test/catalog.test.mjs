@@ -3,14 +3,15 @@ import assert from 'node:assert/strict';
 import { makeCity } from './fixture.mjs';
 import { BUILDING_SAMPLE_IDS, OBJECT_SAMPLE_IDS, ALL_SAMPLES } from '../src/samples.js';
 import { LANDMARKS, getTerrainHeight } from '../src/terrain.js';
+import { createCockpitMesh, createWeaponMesh, VEHICLE_SPECS } from '../src/models.js';
 
 let seed = 24351;
 Math.random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
-const { world } = makeCity();
+const { world, entities, textures } = makeCity();
 
-test('All 31 building samples and 23 object samples compile valid geometries and deploy across the island', () => {
+test('All 31 building samples and 24 object samples compile valid geometries and deploy across the island', () => {
   assert.equal(BUILDING_SAMPLE_IDS.length, 31);
-  assert.equal(OBJECT_SAMPLE_IDS.length, 23);
+  assert.equal(OBJECT_SAMPLE_IDS.length, 24);
   const { sampleCounts, placementsCount } = world.cityStats;
   const missing = [];
   for (const id of [...BUILDING_SAMPLE_IDS, ...OBJECT_SAMPLE_IDS]) {
@@ -34,8 +35,8 @@ test('Animated wind turbines and airport ATC radar spin cleanly in updateWorld',
   assert.notEqual(animatedRadars[0].rotation.y, a0);
 });
 
-test('New landmarks (City Hall, Pinehill, Cliffside) and South Harbor breakwaters are properly sculpted and clear', () => {
-  for (const key of ['cityHall', 'pinehill', 'cliffside']) {
+test('New landmarks (City Hall, Pinehill, Cliffside, Helipad) and South Harbor breakwaters are properly sculpted and clear', () => {
+  for (const key of ['cityHall', 'pinehill', 'cliffside', 'helipad']) {
     const lm = LANDMARKS[key];
     assert.ok(lm, `missing landmark ${key}`);
     const y = getTerrainHeight(lm.x, lm.z);
@@ -46,4 +47,46 @@ test('New landmarks (City Hall, Pinehill, Cliffside) and South Harbor breakwater
   assert.ok(getTerrainHeight(65, 1368) > 1.5, 'east breakwater crest dry');
   assert.ok(getTerrainHeight(-600, 1366) > 1.5, 'west breakwater crest dry');
   assert.ok(getTerrainHeight(-380, 1368) < -1.0, 'harbor entrance channel open');
+});
+
+test('Helipads are walkable and helicopters spawn ready to fly', () => {
+  assert.ok(world.helipads.length >= 6, `expected >= 6 helipads, got ${world.helipads.length}`);
+  for (const pad of world.helipads) {
+    const gh = world.getGroundHeight(pad.x, pad.z, pad.y + 2);
+    assert.ok(Math.abs(gh - pad.y) < 0.6, `helipad ${pad.id} deck height mismatch: ${gh} vs ${pad.y}`);
+  }
+  const helis = entities.vehicles.filter((v) => v.spec.isHeli);
+  assert.ok(helis.length >= 4, `expected >= 4 spawned helicopters, got ${helis.length}`);
+});
+
+test('RHD 360° cockpits place steering wheel on right side without frustum culling, and all 15 weapons build cleanly', () => {
+  for (const key of ['sedan', 'sport', 'suv', 'police', 'van', 'heli']) {
+    assert.ok(VEHICLE_SPECS[key].seatX < 0, `${key} seatX must be negative (right side)`);
+    const ck = createCockpitMesh(key, VEHICLE_SPECS[key].color);
+    let meshCount = 0;
+    let culled = 0;
+    let minZ = Infinity;
+    ck.traverse((c) => {
+      if (c.isMesh) {
+        meshCount++;
+        if (c.frustumCulled) culled++;
+        if (c.position.z < minZ) minZ = c.position.z;
+      }
+    });
+    assert.equal(culled, 0, `${key} cockpit must disable frustumCulled on all interior meshes`);
+    assert.ok(meshCount >= 24, `${key} cockpit should have full 360° interior panels, got ${meshCount}`);
+    assert.ok(minZ < -0.9, `${key} cockpit should include rear cabin geometry (minZ=${minZ})`);
+    if (key !== 'heli') {
+      assert.ok(ck.userData.wheel && ck.userData.wheel.position.x < -0.25, `${key} steering wheel must be on right side`);
+    } else {
+      assert.ok(ck.userData.cyclic && ck.userData.mainRotor, 'heli cockpit must have cyclic stick & mainRotor');
+    }
+  }
+  const mockTex = { woodPlankTex: null, muzzleTex: null };
+  for (let i = 0; i < 15; i++) {
+    const wm = createWeaponMesh(i, mockTex, true);
+    let parts = 0;
+    wm.traverse((c) => { if (c.isMesh || c.isSprite) parts++; });
+    assert.ok(parts >= 4, `weapon ${i} should have detailed geometry, got ${parts}`);
+  }
 });

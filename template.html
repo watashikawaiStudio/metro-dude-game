@@ -69,7 +69,7 @@
   .title-menu #btnStart{color:#071f27;background:#79f1d3;border-color:transparent}
   .title-menu #btnStart:hover{background:#baffef}
   .title-menu i{font:normal 22px Arial}
-  #wantedStars:before{content:attr(data-status);align-self:center;font-size:13px;margin-right:6px}
+  body.wasted-fx #glCanvas { filter: saturate(0.18) contrast(1.18) brightness(0.84); transition: filter 0.65s ease; }
   @media(max-width:700px),(max-height:480px){.coast-footer span:nth-child(n+3),.coast-brand>span{display:none}.coast-brand{top:3vh}.coast-footer{bottom:2vh}}
   .gta-btn {
     min-width: 170px;
@@ -183,15 +183,27 @@
     background: rgba(15,23,42,0.75); overflow: hidden; display: none;
   }
   #reloadFill { height: 100%; width: 0%; background: #facc15; }
-  #wantedStars {
-    display: none; gap: 4px; font-size: 22px; margin-top: 2px;
+  #radarFrame.wanted-spotted { animation: radarSiren 0.55s infinite alternate; }
+  #radarFrame.wanted-searching { border-color: rgba(250, 204, 21, 0.72); }
+  @keyframes radarSiren {
+    from { border-color: #ef4444; box-shadow: 0 8px 28px rgba(239,68,68,0.55), inset 0 0 0 2px rgba(15,23,42,0.8); }
+    to   { border-color: #3b82f6; box-shadow: 0 8px 28px rgba(59,130,246,0.55), inset 0 0 0 2px rgba(15,23,42,0.8); }
   }
-  #wantedStars .star { color: rgba(255,255,255,0.22); }
-  #wantedStars .star.lit { color: #facc15; text-shadow: 0 0 12px rgba(250,204,21,0.8); }
-  #wantedStars.pulse .star.lit { animation: wantedFlash 0.65s infinite alternate; }
+  #wantedStars {
+    display: none; gap: 5px; font-size: 24px; margin-top: 2px;
+  }
+  #wantedStars .star { color: rgba(255,255,255,0.20); transition: opacity 0.15s; }
+  #wantedStars .star.lit { color: #f8fafc; text-shadow: 0 0 10px rgba(255,255,255,0.75), 0 2px 6px rgba(0,0,0,0.9); }
+  #wantedStars.spotted .star.lit { animation: wantedFlash 0.55s infinite alternate; }
+  #wantedStars.searching .star.lit { animation: wantedSearchBlink 0.75s ease-in-out infinite; }
+  #wantedStars.searching.fading .star.lit { animation: wantedSearchBlink 0.42s ease-in-out infinite; }
   @keyframes wantedFlash {
-    from { color: #ef4444; text-shadow: 0 0 12px #ef4444; }
-    to   { color: #3b82f6; text-shadow: 0 0 12px #3b82f6; }
+    from { color: #ef4444; text-shadow: 0 0 14px #ef4444, 0 0 4px #ffffff; }
+    to   { color: #3b82f6; text-shadow: 0 0 14px #3b82f6, 0 0 4px #ffffff; }
+  }
+  @keyframes wantedSearchBlink {
+    0%, 100% { color: #f8fafc; opacity: 1; text-shadow: 0 0 12px rgba(255,255,255,0.85); }
+    50%      { color: #64748b; opacity: 0.24; text-shadow: none; }
   }
   #missionBadge {
     display: none; margin-top: 4px; padding: 6px 12px; border-radius: 8px;
@@ -386,14 +398,52 @@
   .set-slider input[type=range] { width: 150px; accent-color: #facc15; cursor: pointer; }
   .set-slider span { min-width: 44px; text-align: right; color: #fef08a; font-variant-numeric: tabular-nums; }
 
-  /* WASTED / BUSTED Overlay */
+  /* WASTED / BUSTED Overlay & Respawn Cutscene Letterbox */
   #wastedOverlay {
     position: fixed; inset: 0; z-index: 65; display: none;
     flex-direction: column; align-items: center; justify-content: center;
-    background: rgba(6, 8, 14, 0.72);
+    background: radial-gradient(circle at center, rgba(6,8,14,0.38), rgba(6,8,14,0.82));
+    pointer-events: none;
   }
-  #wastedTitle { font-size: 72px; font-weight: 900; letter-spacing: 6px; text-shadow: 0 6px 32px rgba(0,0,0,0.9); }
-  #wastedSub { font-size: 17px; font-weight: 700; color: #e2e8f0; margin-top: 8px; }
+  #wastedTitle {
+    font-size: 76px; font-weight: 900; letter-spacing: 8px;
+    text-shadow: 0 6px 36px rgba(0,0,0,0.95);
+    animation: wastedPop 0.45s cubic-bezier(0.2, 0.9, 0.2, 1);
+  }
+  @keyframes wastedPop {
+    from { opacity: 0; transform: scale(1.22); }
+    to   { opacity: 1; transform: scale(1); }
+  }
+  #wastedSub { font-size: 17px; font-weight: 700; color: #e2e8f0; margin-top: 8px; text-shadow: 0 2px 10px rgba(0,0,0,0.9); }
+
+  #fadeScreen {
+    position: fixed; inset: 0; z-index: 68; background: #000000;
+    opacity: 0; pointer-events: none;
+  }
+  #cutsceneOverlay {
+    position: fixed; inset: 0; z-index: 64; display: none; pointer-events: none;
+  }
+  .cs-bar {
+    position: fixed; left: 0; right: 0; height: 11vh; background: #04060b;
+    transition: transform 0.5s ease;
+  }
+  #csBarTop { top: 0; transform: translateY(-100%); }
+  #csBarBot { bottom: 0; transform: translateY(100%); }
+  #cutsceneOverlay.active #csBarTop,
+  #cutsceneOverlay.active #csBarBot { transform: translateY(0); }
+  #csCaption {
+    position: fixed; left: 50%; bottom: 13.5vh; transform: translateX(-50%);
+    text-align: center; text-shadow: 0 3px 16px rgba(0,0,0,0.95);
+    padding: 8px 22px; border-radius: 10px;
+    background: linear-gradient(180deg, rgba(6,10,18,0.68), rgba(6,10,18,0.88));
+    border: 1px solid rgba(255,255,255,0.14);
+  }
+  #csTitle { font-size: 22px; font-weight: 900; color: #fef08a; letter-spacing: 0.6px; }
+  #csSub { font-size: 13.5px; font-weight: 700; color: #cbd5e1; margin-top: 3px; }
+  #csSkip {
+    position: fixed; right: 26px; bottom: 3.6vh;
+    font-size: 12px; font-weight: 800; color: rgba(226,232,240,0.75); letter-spacing: 0.8px;
+  }
 </style>
 </head>
 <body>
@@ -506,7 +556,7 @@
     </div>
     <div class="shop-tabs">
       <button class="shop-tab active" data-tab="guns">🔫 총포상 (15종 무기)</button>
-      <button class="shop-tab" data-tab="vehicles">🏎️ 차량 대리점 (11종)</button>
+      <button class="shop-tab" data-tab="vehicles">🏎️ 차량 · 헬기 대리점 (12종)</button>
       <button class="shop-tab" data-tab="quick">섬 지도 · 이동 · 미션</button>
     </div>
     <div id="shopBody" class="modal-body"></div>
@@ -561,6 +611,16 @@
   <div id="wastedTitle">WASTED</div>
   <div id="wastedSub">세인트 베이 병원으로 이송 중...</div>
 </div>
+<div id="cutsceneOverlay">
+  <div id="csBarTop" class="cs-bar"></div>
+  <div id="csBarBot" class="cs-bar"></div>
+  <div id="csCaption">
+    <div id="csTitle">세인트 베이 병원 퇴원</div>
+    <div id="csSub">치료비 -$100</div>
+  </div>
+  <div id="csSkip">[SPACE] 건너뛰기</div>
+</div>
+<div id="fadeScreen"></div>
 
 <!-- __BUNDLE_SCRIPT__ -->
 </body>

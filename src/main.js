@@ -12,7 +12,7 @@ import * as THREE from 'three';
 import { createTextures } from './textures.js';
 import { SoundEngine } from './audio.js';
 import {
-  createWeaponMesh, createCockpitMesh, VEHICLE_SPECS, poseCharacterRig,
+  createWeaponMesh, createCockpitMesh, VEHICLE_SPECS, poseCharacterRig, createCharacterRig,
 } from './models.js';
 import {
   WORLD_HALF, OCEAN_Y, DOWNTOWN_Y, LANDMARKS, ROAD_PATHS, RESTRICTED_ZONES,
@@ -70,7 +70,7 @@ renderer.toneMappingExposure = 1.08;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(74, window.innerWidth / window.innerHeight, 0.12, 760);
+const camera = new THREE.PerspectiveCamera(74, window.innerWidth / window.innerHeight, 0.08, 760);
 scene.add(camera);
 
 const hemiLight = new THREE.HemisphereLight(0xb2dcff, 0x8f867a, 1.24);
@@ -209,7 +209,8 @@ const state = {
   cash: 1200, // Enough to immediately test buying guns, ammo, or vehicles!
   wanted: 0,
   wantedHeat: 0,
-  wantedDecayTimer: 0,
+  evadeProgress: 0,
+  evadeDuration: 15,
   wantedReason: '',
   policeSpotted: false,
   bustedTimer: 0,
@@ -218,8 +219,10 @@ const state = {
   trespassWarnBeep: 0,
   aimZoom: false,
   wastedTimer: 0,
+  respawnBusted: false,
   respawnDest: LANDMARKS.safehouse,
   respawnFee: 100,
+  cutscene: null,
   shake: 0,
   bloodFlash: 0,
   hitMarkerTimer: 0,
@@ -351,6 +354,12 @@ world = buildWorld(scene, textures, {
     state.player.armor = state.player.maxArmor;
     state.wanted = Math.max(0, state.wanted - 1);
     state.wantedHeat = state.wanted;
+    state.evadeProgress = 0;
+    if (state.wanted === 0) {
+      state.policeSpotted = false;
+      entities.clearChopper();
+      entities.clearRoadblocks();
+    }
     sfx.cash();
     ui.toast('시프트 빌라에서 휴식! 체력·방어력 100% 회복', '#38bdf8');
   },
@@ -405,9 +414,16 @@ function disableUrban(error){
 }
 try {
   urban=createUrban(urbanBinary,urbanCity,entities.npcs,(w,h)=>{
-    if(state.wastedTimer>0)return;
-    if(h.playerCaused&&state.wanted<1)raiseWanted(1.2,'시민의 소음 신고');
-    else ui.toast('시민이 위험 상황을 신고했어요','#fed585');
+    if(state.wastedTimer>0 || state.cutscene)return;
+    const p = state.player;
+    const nearWitness = w && dist2D(w.x, w.z, p.x, p.z) < 52;
+    if(h.playerCaused && state.wanted<1 && nearWitness) {
+      raiseWanted(1.05,'시민의 경찰 신고');
+    } else if (h.playerCaused && state.wanted<1) {
+      ui.toast('시민이 신고했지만 이미 현장을 벗어났습니다','#94a3b8');
+    } else {
+      ui.toast('시민이 위험 상황을 신고했어요','#fed585');
+    }
   });
 }catch(error){disableUrban(error)}
 function updateUrban(dt,p){
@@ -562,6 +578,14 @@ function triggerPanic(cx, cz, radius,playerCaused=false) {
   }
 }
 
+function hasCopWitness(target, range = 44) {
+  return entities.npcs.some(
+    (c) => c.isCop && !c.dead && !c.exit && hasSight(c, target, world, entities.vehicles, -0.35, range)
+  ) || entities.vehicles.some(
+    (v) => v.isAi && v.spec.isPolice && v.passengers > 0 && !v.dead && hasSight(v, target, world, entities.vehicles, -0.1, range + 6)
+  );
+}
+
 function raiseWanted(minLevel, reason) {
   state.wantedHeat = Math.min(5, Math.max(state.wantedHeat, minLevel));
   const next = Math.min(5, Math.floor(state.wantedHeat));
@@ -570,10 +594,11 @@ function raiseWanted(minLevel, reason) {
     sfx.alarm();
     ui.toast(`경찰 수배 ★${state.wanted} — ${reason}`, '#f87171');
   }
-  recordSighting(state,state.player);
+  recordSighting(state, state.player);
   state.wantedReason = reason;
-  state.wantedDecayTimer = 26;
   state.policeSpotted = true;
+  state.evadeProgress = 0;
+  state.evadeDuration = 10 + state.wanted * 4.5;
 }
 
 function startMission() {
@@ -594,7 +619,7 @@ function startMission() {
 
 function damagePlayer(amount, label = '', source=null) {
   const p = state.player;
-  if (state.wastedTimer > 0 || p.hurtCd > 0) return;
+  if (state.wastedTimer > 0 || state.cutscene || p.hurtCd > 0) return;
   p.hurtCd = 0.28;
   p.lastDamageTime = state.time;
   let rem = amount;
@@ -613,12 +638,17 @@ function damagePlayer(amount, label = '', source=null) {
   if (p.hp <= 0) triggerWasted(false, label || '치명상');
 }
 
+let cutscenePlayerRig = null;
+
 function triggerWasted(busted = false, reason = '') {
-  if (state.wastedTimer > 0) return;
-  state.wastedTimer = 3.2;
+  if (state.wastedTimer > 0 || state.cutscene) return;
+  state.wastedTimer = 3.1;
+  state.respawnBusted = !!busted;
   state.bustedTimer = 0;
   state.wheelOpen = false;
-  
+  state.aimZoom = false;
+  mouseDownL = mouseDownR = false;
+
   ui.setWheelOpen(false);
   if (state.player.vehicle) exitVehicle(true);
   state.respawnFee = Math.min(state.cash, 100);
@@ -631,22 +661,116 @@ function triggerWasted(busted = false, reason = '') {
       : `${reason || '세인트 베이 병원으로 긴급 이송'} · 치료비 -$${state.respawnFee}`,
     busted ? '#60a5fa' : '#f43f5e'
   );
-  sfx.explosion();
+  sfx.wastedSting(busted);
+}
+
+function endCutscene() {
+  const cs = state.cutscene;
+  if (!cs) return;
+  const p = state.player;
+  p.x = cs.endX;
+  p.z = cs.endZ;
+  p.y = world.getGroundHeight(p.x, p.z, 20) + 0.1;
+  p.vx = p.vy = p.vz = 0;
+  p.yaw = Math.PI; // Facing south (+Z) out toward the street
+  p.pitch = -0.04;
+  p.viewY = p.y;
+  p.hurtCd = 2.0;
+  if (cutscenePlayerRig) cutscenePlayerRig.root.visible = false;
+  state.cutscene = null;
+  fpMount.visible = !p.vehicle;
+  ui.setFade(0);
+  ui.setCutscene(false);
+}
+
+function updateCutscene(rawDt) {
+  const cs = state.cutscene;
+  if (!cs) return;
+  cs.t += rawDt;
+  const u = clamp(cs.t / cs.dur, 0, 1);
+  const p = state.player;
+
+  // Fade in smoothly from black at start of hospital/precinct exit cutscene
+  if (cs.t < 0.85) ui.setFade(1 - cs.t / 0.85);
+  else ui.setFade(0);
+
+  // Player character walks out from doorway (0..82% of cutscene)
+  const walkU = clamp(u / 0.82, 0, 1);
+  const smoothWalk = walkU * walkU * (3 - 2 * walkU);
+  const curX = lerp(cs.startX, cs.endX, smoothWalk);
+  const curZ = lerp(cs.startZ, cs.endZ, smoothWalk);
+  const curY = world.getGroundHeight(curX, curZ, 20);
+  p.x = curX;
+  p.z = curZ;
+  p.y = curY + 0.05;
+  p.yaw = Math.PI;
+  p.pitch = -0.04;
+
+  if (cutscenePlayerRig) {
+    cutscenePlayerRig.root.position.set(curX, curY, curZ);
+    cutscenePlayerRig.root.rotation.y = 0; // Character rig faces +Z at yaw=0
+    if (walkU < 0.99) {
+      cs.walkPhase += rawDt * 8.2;
+      poseCharacterRig(cutscenePlayerRig, 'walk', cs.walkPhase, state.time);
+    } else {
+      poseCharacterRig(cutscenePlayerRig, 'idle', 0, state.time);
+    }
+    // Hide 3rd-person avatar just before camera sweeps into 1st-person eye!
+    cutscenePlayerRig.root.visible = u < 0.90;
+  }
+
+  // Cinematic 2-phase crane/dolly camera -> swoops smoothly into 1st-person eyes!
+  if (u < 0.72) {
+    const k = u / 0.72;
+    const ek = k * k * (3 - 2 * k);
+    const camX = curX + lerp(10.5, 2.4, ek);
+    const camY = curY + lerp(8.2, 2.2, ek);
+    const camZ = curZ + lerp(11.5, 4.4, ek);
+    camera.position.set(camX, camY, camZ);
+    camera.lookAt(curX, curY + lerp(2.4, 1.45, ek), curZ);
+  } else {
+    const k = (u - 0.72) / 0.28;
+    const ek = k * k * (3 - 2 * k);
+    const startCamX = curX + 2.4;
+    const startCamY = curY + 2.2;
+    const startCamZ = curZ + 4.4;
+    const eyeX = curX;
+    const eyeY = curY + 1.66;
+    const eyeZ = curZ;
+    camera.position.set(
+      lerp(startCamX, eyeX, ek),
+      lerp(startCamY, eyeY, ek),
+      lerp(startCamZ, eyeZ, ek)
+    );
+    const lookX = curX;
+    const lookY = lerp(curY + 1.45, eyeY - 0.32, ek);
+    const lookZ = lerp(curZ, curZ + 8.0, ek);
+    camera.lookAt(lookX, lookY, lookZ);
+  }
+  camera.fov += (state.settings.fov - camera.fov) * Math.min(1, rawDt * 6);
+  camera.updateProjectionMatrix();
+
+  if (cs.t >= cs.dur) endCutscene();
 }
 
 function finishRespawn() {
   const p = state.player;
   const dest = state.respawnDest || LANDMARKS.hospital;
-  const rx = dest.x, rz = dest.z + 18;
-  const ry = world.getGroundHeight(rx, rz, 20) + 0.1;
-  p.x = rx; p.y = ry; p.z = rz;
+  const rx = dest.x;
+  const startZ = dest.z + 13.5;
+  const endZ = dest.z + 19.5;
+  const ry = world.getGroundHeight(rx, startZ, 20) + 0.1;
+  p.x = rx; p.y = ry; p.z = startZ;
   p.vx = p.vy = p.vz = 0;
+  p.yaw = Math.PI;
+  p.pitch = -0.04;
   p.hp = p.maxHp;
   p.armor = Math.max(p.armor, 40);
   p.hurtCd = 2.0;
   p.crouched = false;
   state.wanted = 0;
   state.wantedHeat = 0;
+  state.evadeProgress = 0;
   state.policeSpotted = false;
   state.trespassZone = null;
   state.trespassTimer = 0;
@@ -660,6 +784,31 @@ function finishRespawn() {
   entities.clearRoadblocks();
   world.resetVault();
   ui.hideWasted();
+
+  if (!cutscenePlayerRig) {
+    cutscenePlayerRig = createCharacterRig('player', textures, { shirt: 0x1e293b, pants: 0x334155 });
+    scene.add(cutscenePlayerRig.root);
+  }
+  cutscenePlayerRig.root.visible = true;
+  fpMount.visible = false;
+
+  const title = state.respawnBusted ? 'TCPD 경찰서 석방' : '세인트 베이 병원 퇴원';
+  const sub = state.respawnBusted
+    ? `보석금 -$${state.respawnFee} · 시프트 시티로 복귀`
+    : `응급 치료 완료 · 치료비 -$${state.respawnFee}`;
+
+  state.cutscene = {
+    t: 0,
+    dur: 5.2,
+    startX: rx,
+    startZ,
+    endX: rx,
+    endZ,
+    walkPhase: 0,
+  };
+  ui.setFade(1);
+  ui.setCutscene(true, title, sub);
+  sfx.respawnChime();
 }
 
 function triggerExplosion(cx, cy, cz, radius, force) {
@@ -668,7 +817,7 @@ function triggerExplosion(cx, cy, cz, radius, force) {
   state.shake = Math.min(1.0, state.shake + 0.75);
   flashLight.position.set(cx, cy + 2.5, cz);
   flashLight.intensity = 10;
-  triggerPanic(cx, cz, 44);
+  triggerPanic(cx, cz, 44, true);
 
   for (const n of entities.npcs) {
     if (n.dead || n.ride) continue;
@@ -717,27 +866,48 @@ function enterVehicle(v) {
   v.sirenOn=false;
   p.vehLookYaw = 0;
   p.vehLookPitch = 0;
+  p.driverYaw = 0;
+  p.driverPitch = 0;
   p.vehLookIdle = 0;
   p.crouched = false;
   p.inWater = false;
-  v.visual.root.visible = false; // Replace exterior shell with crisp 1st-person cockpit!
+  v.visual.root.visible = false; // Replace exterior shell with crisp 1st-person 360° cockpit!
   mountVehicleCockpit(v);
   fpMount.visible = false;
 
   if (v.isAi) {
     v.isAi = false;
     v.owned = true;
-    raiseWanted(v.spec.isPolice ? 2.1 : 1.2, v.spec.isPolice ? '경찰차 탈취' : '차량 절도');
+    if (v.spec.isPolice) {
+      raiseWanted(2.1, '경찰차 탈취');
+    } else if (hasCopWitness(v, 42)) {
+      raiseWanted(1.1, '차량 절도 (경찰 목격)');
+    } else {
+      triggerPanic(v.x, v.z, 22, true);
+    }
   }
-  sfx.horn();
-  ui.toast(`${v.spec.label} 탑승 · I/K 상하 · J/L 좌우 · U 시점 초기화 · F/E 하차`, '#38bdf8');
+  if (v.spec.isHeli) {
+    ui.toast(`${v.spec.label} 탑승 · W/S 전후 · A/D 선회 · SPACE 상승 · SHIFT 하강 · F/E 하차`, '#38bdf8');
+  } else {
+    sfx.horn();
+    ui.toast(`${v.spec.label} 탑승 · 마우스/J·L 360° 시점 · U 초기화 · F/E 하차`, '#38bdf8');
+  }
 }
 
 function exitVehicle(forced = false) {
   const p = state.player;
   const v = p.vehicle;
   if (!v) return;
-  const point=exitPoint(v,entities.vehicles,world);
+  if (v.spec.isHeli && !forced) {
+    const gh = world.getGroundHeight(v.x, v.z, v.y + 1.5);
+    if (v.y - gh > 3.2) {
+      ui.toast('착륙 후 하차할 수 있습니다 (SHIFT 하강)', '#fbbf24');
+      return;
+    }
+  }
+  const point = v.spec.isHeli
+    ? { x: v.x - Math.cos(v.yaw) * (v.spec.w * 0.55 + 1.2), z: v.z + Math.sin(v.yaw) * (v.spec.w * 0.55 + 1.2) }
+    : exitPoint(v, entities.vehicles, world);
   if(!point && !forced) {ui.toast('하차할 공간이 부족합니다. 차를 조금 옮겨 주세요.','#ffbd79');return;}
   v.visual.root.visible = true;
   mountVehicleCockpit(null);
@@ -797,7 +967,7 @@ function tryInteractOrVehicle() {
   lastInteractTs = now;
 
   const p = state.player;
-  if (state.wastedTimer > 0) return;
+  if (state.wastedTimer > 0 || state.cutscene) return;
 
   if (p.vehicle) {
     exitVehicle(false);
@@ -823,12 +993,12 @@ function tryInteractOrVehicle() {
 }
 
 function reachableVehicle(p) {
-  let bestV = null, bestD = 6.4;
+  let bestV = null, bestD = 7.2;
   for (const v of entities.vehicles) {
     if (v.dead || v.burning || v.transfer || v.rider || v.pull?.reserved) continue;
     const d = dist2D(p.x, p.z, v.x, v.z);
-    const lim = v.spec.isBoat ? 6.4 : 4.8;
-    if (d < lim && d < bestD && Math.abs(v.y-p.y)<2.2 && (d<.001 ||
+    const lim = (v.spec.isBoat || v.spec.isHeli) ? 6.8 : 4.8;
+    if (d < lim && d < bestD && Math.abs(v.y-p.y)<2.5 && (d<.001 ||
         world.raycastWorld(p.x,p.y+1,p.z,(v.x-p.x)/d,0,(v.z-p.z)/d,d)>=d)) {
       bestD=d;bestV=v;
     }
@@ -855,7 +1025,7 @@ function startReload() {
 
 function fireCurrentWeapon() {
   const p = state.player;
-  if (p.vehicle || state.wastedTimer > 0 || p.fireCd > 0 || p.reloadTimer > 0) return;
+  if (p.vehicle || state.wastedTimer > 0 || state.cutscene || p.fireCd > 0 || p.reloadTimer > 0) return;
   const w = state.weapons[p.weaponIdx];
   if (!w || !w.owned) return;
 
@@ -908,14 +1078,12 @@ function fireCurrentWeapon() {
     }
   }
 
-  // Loud shots alert nearby civilians/cops (silenced VIP pistol stays quiet!)
+  // Loud shots alert nearby civilians/cops ONLY if a cop sees/hears up close (silenced stays quiet!)
   if (w.type !== 'melee' && !w.silenced) {
-    triggerPanic(p.x, p.z, 26,true);
-    for (const n of entities.npcs) {
-      if (!n.dead && n.isCop && dist2D(n.x, n.z, p.x, p.z) < 26) {
-        raiseWanted(1.2, '도심 총기 발포');
-        break;
-      }
+    triggerPanic(p.x, p.z, 26, true);
+    const copRightHere = entities.npcs.some((n) => !n.dead && n.isCop && dist2D(n.x, n.z, p.x, p.z) < 14);
+    if (copRightHere || hasCopWitness(p, 38)) {
+      raiseWanted(1.1, '도심 총기 발포');
     }
   }
 
@@ -1097,17 +1265,20 @@ function handleNpcAttacked(n, silenced) {
     n.hostile = true;
     raiseWanted(Math.max(2.1, state.wanted + 0.8), '경찰관 공격');
   } else {
-    // Civilian attacked — silenced kills far from cops stay quiet!
-    const copNear = entities.npcs.some((c) => c.isCop && !c.dead && dist2D(c.x, c.z, n.x, n.z) < (silenced ? 16 : 55));
-    if (copNear || !silenced) {
-      raiseWanted(n.dead ? 1.5 : 1.1, n.dead ? '시민 살해' : '시민 폭행');
+    // Civilian attacked — requires cop witness or citizen 911 report (no instant psychic stars!)
+    const witnessedByCop = hasCopWitness(n, silenced ? 18 : 48) ||
+      (!silenced && n.dead && entities.npcs.some((c) => c.isCop && !c.dead && dist2D(c.x, c.z, n.x, n.z) < 24));
+    if (witnessedByCop) {
+      raiseWanted(n.dead ? 1.5 : 1.1, n.dead ? '시민 살해 (경찰 목격)' : '시민 폭행 (경찰 목격)');
+    } else if (n.dead || !silenced) {
+      triggerPanic(n.x, n.z, silenced ? 12 : 28, true);
     }
   }
 }
 
 function throwGrenade() {
   const p = state.player;
-  if (p.vehicle || state.wastedTimer > 0) return;
+  if (p.vehicle || state.wastedTimer > 0 || state.cutscene) return;
   if (p.grenades <= 0) return ui.toast('수류탄 없음! [B] 총포상에서 구매하세요', '#f87171');
   p.grenades--;
   p.grenadeAnim = 1.0;
@@ -1130,11 +1301,13 @@ let mouseDownR = false;
 let justLockedUntil = 0;
 
 function applyLookDelta(dx, dy) {
+  if (state.cutscene) return;
   const p = state.player;
   const mul = 0.00336 * state.settings.sens * (state.aimZoom ? 0.52 : 1.0);
   if (p.vehicle) {
-    p.vehLookYaw = clamp(p.vehLookYaw - dx * mul, -1.75, 1.75);
-    p.vehLookPitch = clamp(p.vehLookPitch - dy * mul, -0.45, 0.55);
+    // Wide 360°-capable head look inside cabin (doors, mirrors, rear seats & rear glass!)
+    p.vehLookYaw = clamp(p.vehLookYaw - dx * mul, -2.65, 2.65);
+    p.vehLookPitch = clamp(p.vehLookPitch - dy * mul, -0.58, 0.65);
     p.vehLookIdle = 0;
   } else {
     p.yaw -= dx * mul;
@@ -1202,6 +1375,15 @@ document.addEventListener('pointerlockerror',lockFailed);
 
 window.addEventListener('keydown', (e) => {
   if (!state.started || state.exited) return;
+
+  // Space skips active respawn cutscene cleanly
+  if (state.cutscene) {
+    if (e.code === 'Space') {
+      e.preventDefault();
+      endCutscene();
+    }
+    return;
+  }
 
   // Allow ESC to toggle Pause / close open modals cleanly
   if (e.code === 'Escape') {
@@ -1429,9 +1611,11 @@ ui = createUI(state, {
     applyGraphicsSettings();
     sfx.cash();
     ui.toast(
-      sp.isBoat
-        ? `${sp.label} 구매 완료! 해안에 정박되었습니다`
-        : `${sp.label} 구매 완료! 가까운 도로에 배달되었습니다`,
+      sp.isHeli
+        ? `${sp.label} 구매 완료! 가장 가까운 헬리패드에 착륙했습니다`
+        : sp.isBoat
+          ? `${sp.label} 구매 완료! 해안에 정박되었습니다`
+          : `${sp.label} 구매 완료! 가까운 도로에 배달되었습니다`,
       '#38bdf8'
     );
     return v;
@@ -1455,6 +1639,7 @@ ui = createUI(state, {
   onCheatClearWanted: () => {
     state.wanted = 0;
     state.wantedHeat = 0;
+    state.evadeProgress = 0;
     state.policeSpotted = false;
     state.trespassZone = null;
     state.trespassTimer = 0;
@@ -1478,6 +1663,9 @@ ui = createUI(state, {
     state.player.x = tx;
     state.player.z = tz;
     state.player.y = Math.max(OCEAN_Y + 0.5, world.getGroundHeight(tx, tz, 80) + 0.2);
+    state.player.viewY = state.player.y;
+    if (lm.yaw !== undefined) state.player.yaw = lm.yaw;
+    state.player.pitch = -0.04;
     state.player.vx = state.player.vy = state.player.vz = 0;
     ui.closeAllModals();
     state.paused = false;
@@ -1488,15 +1676,15 @@ ui = createUI(state, {
 
 
 // =========================================================================
-// 10. SIMULATION UPDATE LOOP (PLAYER FPS, VEHICLES, BOATS, AI, WANTED)
+// 10. SIMULATION UPDATE LOOP (PLAYER FPS, VEHICLES, BOATS, HELIS, AI, WANTED)
 // =========================================================================
-let policeSpawnTimer = 4.0;
-let roadblockTimer = 10.0;
+let policeSpawnTimer = 6.0;
+let roadblockTimer = 12.0;
 let lastRegionName = state.regionName;
 
 function updatePlayerOnFoot(dt) {
   const p = state.player;
-  if (state.wastedTimer > 0) return;
+  if (state.wastedTimer > 0 || state.cutscene) return;
 
   // Keyboard look assist (Arrow keys when not using wheel)
   const keyTurn = (keys.ArrowLeft ? 1 : 0) - (keys.ArrowRight ? 1 : 0);
@@ -1597,9 +1785,123 @@ function updatePlayerOnFoot(dt) {
 function updatePlayerVehicle(dt) {
   const p = state.player;
   const v = p.vehicle;
-  if (!v) return;
+  if (!v || state.cutscene) return;
 
   const sp = v.spec;
+
+  // -----------------------------------------------------------------------
+  // HELICOPTER FLIGHT MODEL (W/S forward-back, A/D yaw, SPACE up, SHIFT down)
+  // -----------------------------------------------------------------------
+  if (sp.isHeli) {
+    const throttle = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
+    const yawIn = (keys.KeyA || keys.ArrowLeft ? 1 : 0) - (keys.KeyD || keys.ArrowRight ? 1 : 0);
+    const ascend = (keys.Space ? 1 : 0) - ((keys.ShiftLeft || keys.ShiftRight) ? 1 : 0);
+
+    // Spool turbine & main rotor RPM
+    v.rotorRpm = Math.min(1, (v.rotorRpm || 0) + dt * 0.85);
+    const liftMul = clamp((v.rotorRpm - 0.22) / 0.78, 0, 1);
+
+    const ghPre = world.getGroundHeight(v.x, v.z, v.y + 1.8);
+    const onGround = v.y <= ghPre + 0.16 && v.vy <= 0.35;
+
+    // Collective vertical thrust & auto-hover damping
+    const targetVy = ascend > 0 ? 14.5 * liftMul : ascend < 0 ? -12.5 : 0;
+    v.vy += (targetVy - v.vy) * (1 - Math.exp(-dt * 4.4));
+    if (v.y > 420 && v.vy > 0) v.vy *= 0.25;
+
+    // Tail rotor yaw
+    v.steer += (yawIn - v.steer) * (1 - Math.exp(-dt * 8));
+    v.yaw += v.steer * (onGround && ascend <= 0 ? 0.55 : 1.48) * dt;
+
+    // Cyclic horizontal acceleration along heading
+    const fwdX = Math.sin(v.yaw), fwdZ = Math.cos(v.yaw);
+    const canMove = !onGround || ascend > 0;
+    const targetSpd = canMove ? throttle * sp.maxSpd * liftMul : 0;
+    const accelRate = throttle !== 0 ? 1.85 : 0.92;
+    v.vx += (fwdX * targetSpd - v.vx) * (1 - Math.exp(-dt * accelRate));
+    v.vz += (fwdZ * targetSpd - v.vz) * (1 - Math.exp(-dt * accelRate));
+
+    const hSpd = Math.hypot(v.vx, v.vz);
+    if (hSpd > sp.maxSpd) {
+      v.vx = (v.vx / hSpd) * sp.maxSpd;
+      v.vz = (v.vz / hSpd) * sp.maxSpd;
+    }
+
+    v.x = clamp(v.x + v.vx * dt, -(WORLD_HALF + 320), WORLD_HALF + 320);
+    v.z = clamp(v.z + v.vz * dt, -(WORLD_HALF + 320), WORLD_HALF + 320);
+    v.y += v.vy * dt;
+
+    // Low-altitude building collision
+    if (world.resolveCollision(v, sp.w * 0.55, false) && v.crashCd <= 0) {
+      v.crashCd = 0.45;
+      sfx.crash();
+      damageVehicle(v, 22);
+      state.shake = Math.min(0.75, state.shake + 0.32);
+    }
+
+    const gh = world.getGroundHeight(v.x, v.z, v.y + 1.8);
+    if (v.y <= gh) {
+      if (v.vy < -10.5 && v.crashCd <= 0) {
+        v.crashCd = 0.5;
+        sfx.crash();
+        damageVehicle(v, (-v.vy - 9.0) * 14);
+        state.shake = Math.min(0.8, state.shake + 0.35);
+      }
+      v.y = gh;
+      v.vy = Math.max(0, v.vy);
+      v.vx *= Math.exp(-dt * 6.5);
+      v.vz *= Math.exp(-dt * 6.5);
+      v.airborne = false;
+    } else {
+      v.airborne = true;
+    }
+
+    if (gh < OCEAN_Y - 0.65 && v.y <= OCEAN_Y + 0.12) {
+      vfx.spawnWaterSpray(v.x, OCEAN_Y, v.z, 0, 0);
+      v.y = OCEAN_Y - 0.25;
+      v.vx *= 0.2; v.vz *= 0.2; v.vy = 0;
+      ui.toast('헬기가 바다에 빠졌습니다! 자동 탈출', '#38bdf8');
+      exitVehicle(true);
+      return;
+    }
+
+    // Dynamic nose pitch & banking roll
+    const targetPitch = v.airborne ? throttle * 0.24 : 0;
+    const targetRoll = v.airborne ? -v.steer * 0.28 : 0;
+    v.pitch += (targetPitch - v.pitch) * (1 - Math.exp(-dt * 5.8));
+    v.roll += (targetRoll - v.roll) * (1 - Math.exp(-dt * 5.8));
+    v.speed = Math.hypot(v.vx, v.vz);
+    v.boost = false;
+    v.braking = false;
+
+    // 360° Cockpit free-look (I/K/J/L/U)
+    const pan = Number(!!keys.KeyJ) - Number(!!keys.KeyL);
+    const tilt = Number(!!keys.KeyI) - Number(!!keys.KeyK);
+    if (pan || tilt) {
+      p.driverYaw = clamp((p.driverYaw || 0) + pan * dt * 1.8, -2.45, 2.45);
+      p.driverPitch = clamp((p.driverPitch || 0) + tilt * dt * 1.1, -0.55, 0.55);
+    }
+    if (keys.KeyU) p.driverPitch = p.driverYaw = p.vehLookYaw = p.vehLookPitch = 0;
+    p.vehLookIdle += dt;
+    if (!mouseDownR && p.vehLookIdle > 3.2 && v.speed > 4) {
+      p.vehLookYaw *= Math.pow(0.08, dt);
+      p.vehLookPitch *= Math.pow(0.08, dt);
+    }
+
+    p.x = v.x; p.y = v.y; p.z = v.z;
+    p.yaw = v.yaw + Math.PI;
+
+    for (const sr of world.stuntRings) {
+      if (sr.cooldown <= 0 && Math.hypot(v.x - sr.x, v.y - sr.y, v.z - sr.z) < 7.0) {
+        sr.cooldown = 18;
+        state.cash += 300;
+        sfx.stunt();
+        ui.toast('에어 스턴트 링 통과! 보너스 +$300', '#facc15');
+      }
+    }
+    return;
+  }
+
   const throttle = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
   const steerIn = (keys.KeyA || keys.ArrowLeft ? 1 : 0) - (keys.KeyD || keys.ArrowRight ? 1 : 0);
   const handbrake = !!keys.Space;
@@ -1665,16 +1967,16 @@ function updatePlayerVehicle(dt) {
 
   v.wheelRot += v.speed * dt / 0.38;
 
-  // Vehicle free-look auto-center smoothly while driving forward!
+  // Vehicle 360° free-look (wide J/L & mouse pan so doors and rear cabin are always inspectable!)
   const pan=Number(!!keys.KeyJ)-Number(!!keys.KeyL);
   const tilt=Number(!!keys.KeyI)-Number(!!keys.KeyK);
   if(pan || tilt) {
-    p.driverYaw=clamp((p.driverYaw||0)+pan*dt*.65,-.52,.52);
-    p.driverPitch=clamp((p.driverPitch||0)+tilt*dt*.48,-.26,.26);
+    p.driverYaw=clamp((p.driverYaw||0)+pan*dt*1.85,-2.45,2.45);
+    p.driverPitch=clamp((p.driverPitch||0)+tilt*dt*1.05,-0.50,0.55);
   }
   if(keys.KeyU) p.driverPitch=p.driverYaw=p.vehLookYaw=p.vehLookPitch=0;
   p.vehLookIdle += dt;
-  if (!mouseDownR && p.vehLookIdle > 2.5 && Math.abs(v.speed) > 2.5) {
+  if (!mouseDownR && p.vehLookIdle > 3.0 && Math.abs(v.speed) > 2.5) {
     p.vehLookYaw *= Math.pow(0.06, dt);
     p.vehLookPitch *= Math.pow(0.06, dt);
   }
@@ -1698,7 +2000,7 @@ function updatePlayerVehicle(dt) {
       const newHex = palette[Math.floor(Math.random() * palette.length)];
       v.visual.paintMat.color.setHex(newHex);
       mountVehicleCockpit(v);
-      state.wanted = 0; state.wantedHeat = 0; state.policeSpotted = false;
+      state.wanted = 0; state.wantedHeat = 0; state.evadeProgress = 0; state.policeSpotted = false;
       entities.clearChopper(); entities.clearRoadblocks();
       sfx.cash();
       ui.toast("PAY 'N' SPRAY 도색·수리 완료! 경찰 수배 해제", '#38bdf8');
@@ -1746,6 +2048,25 @@ function updateVehiclesAIAndCollisions(dt) {
       continue;
     }
 
+    if (v.spec.isHeli) {
+      // Unoccupied helicopter: spool down rotors & settle gently onto pad/ground
+      v.rotorRpm = Math.max(0, (v.rotorRpm || 0) - dt * 0.45);
+      const drag = Math.exp(-dt * 2.5);
+      v.vx *= drag; v.vz *= drag; v.speed *= drag;
+      v.pitch *= drag; v.roll *= drag;
+      v.x += v.vx * dt; v.z += v.vz * dt;
+      const gh = world.getGroundHeight(v.x, v.z, v.y + 1.5);
+      if (v.y > gh + 0.02) {
+        v.vy -= 14 * dt;
+        v.y += v.vy * dt;
+        if (v.y <= gh) { v.y = gh; v.vy = 0; v.airborne = false; }
+      } else {
+        v.y = gh; v.vy = 0; v.airborne = false;
+      }
+      entities.updateVehicleVisuals(v, state.time, false, dt);
+      continue;
+    }
+
     if (v.isAi && !v.spec.isBoat && !v.deployed && !v.burning && !v.airborne && !v.recovery && v.vy<=0) {
       const chase=v.spec.isPolice && state.wanted>=1 && state.wastedTimer<=0;
       v.sirenOn=chase;
@@ -1773,10 +2094,11 @@ function updateVehiclesAIAndCollisions(dt) {
     let changed=false;
     for(let i=0;i<list.length;i++)for(let j=i+1;j<list.length;j++){
       const a=list[i],b=list[j];
+      if ((a.spec.isHeli && a.airborne) || (b.spec.isHeli && b.airborne)) continue;
       if(!separateCars(a,b))continue;
       changed=true;
-      if(!a.spec.isBoat)walls(a,world.nearby(a.x,a.z,a.spec.l+a.spec.w));
-      if(!b.spec.isBoat)walls(b,world.nearby(b.x,b.z,b.spec.l+b.spec.w));
+      if(!a.spec.isBoat && !a.spec.isHeli)walls(a,world.nearby(a.x,a.z,a.spec.l+a.spec.w));
+      if(!b.spec.isBoat && !b.spec.isHeli)walls(b,world.nearby(b.x,b.z,b.spec.l+b.spec.w));
     }
     if(!changed)break;
   }
@@ -1798,7 +2120,7 @@ function updateVehiclesAIAndCollisions(dt) {
 
 function updateRestrictedZonesAndWanted(dt) {
   const p = state.player;
-  if (state.wastedTimer > 0) return;
+  if (state.wastedTimer > 0 || state.cutscene) return;
 
   // Only the military base has a timed alarm.
   let insideZone = null;
@@ -1839,44 +2161,59 @@ function updateRestrictedZonesAndWanted(dt) {
     state.trespassTimer = Math.max(0, state.trespassTimer - dt * 2.0);
   }
 
-  // 2. Wanted Level Decay & Distant Police Reinforcements
+  // 2. GTA-Style Wanted Search & Evade (NO timer! Stars flash when spotted, blink while searching, vanish when evaded!)
+  const ch = entities.getChopper();
   if (state.wanted > 0) {
-    const anyCopClose = entities.npcs.some(n=>!n.dead && !n.exit && n.isCop && hasSight(n,p,world,entities.vehicles,-1,65)) ||
-      entities.vehicles.some(v=>v.isAi && v.passengers && !v.dead && hasSight(v,p,world,entities.vehicles,-1,65));
-    state.policeSpotted = anyCopClose || (!!insideZone && !insideZone.visualOnly);
+    const anyCopSees =
+      entities.npcs.some((n) => !n.dead && !n.exit && n.isCop && (
+        hasSight(n, p, world, entities.vehicles, -0.25, 58) ||
+        (dist2D(n.x, n.z, p.x, p.z) < 15 && hasSight(n, p, world, entities.vehicles, -1, 16))
+      )) ||
+      entities.vehicles.some((v) => v.isAi && v.spec.isPolice && v.passengers > 0 && !v.dead &&
+        hasSight(v, p, world, entities.vehicles, 0.1, 62)) ||
+      (!!ch && !ch.crashing && dist2D(ch.x, ch.z, p.x, p.z) < 56 &&
+        hasSight(ch, p, world, entities.vehicles, -1, 58));
+
+    state.policeSpotted = anyCopSees || (!!insideZone && !insideZone.visualOnly);
     if (state.policeSpotted) {
-      recordSighting(state,p);
-      state.wantedDecayTimer = 10 + state.wanted * 3;
+      recordSighting(state, p);
+      state.evadeDuration = 10 + state.wanted * 4.5;
+      state.evadeProgress = 0;
     } else {
-      state.wantedDecayTimer -= dt;
-      if (state.wantedDecayTimer <= 0) {
-        state.wanted = Math.max(0, state.wanted - 1);
-        state.wantedHeat = state.wanted;
-        state.wantedDecayTimer = 10+state.wanted*3;
-        if (state.wanted === 0) {
-          entities.clearChopper();
-          entities.clearRoadblocks();
-          ui.toast('경찰 추격에서 벗어났습니다!', '#4ade80');
-        }
+      // Out of police sight — stars blink while units search last known area!
+      const distFromLast = state.lastReport ? dist2D(p.x, p.z, state.lastReport.x, state.lastReport.z) : 999;
+      const highAltBonus = (p.vehicle?.spec?.isHeli && p.y > world.getGroundHeight(p.x, p.z, p.y) + 28) ? 1.35 : 1.0;
+      const evadeRate = (distFromLast > 65 ? 1.45 : distFromLast > 28 ? 1.05 : 0.72) * highAltBonus;
+      state.evadeProgress += dt * evadeRate;
+      if (state.evadeProgress >= state.evadeDuration) {
+        state.wanted = 0;
+        state.wantedHeat = 0;
+        state.evadeProgress = 0;
+        state.policeSpotted = false;
+        for (const n of entities.npcs) if (n.isCop) n.hostile = false;
+        entities.clearChopper();
+        entities.clearRoadblocks();
+        ui.toast('경찰 수색을 따돌렸습니다!', '#4ade80');
       }
     }
 
-    // Spawn distant road police units if below cap (NEVER popping in player's face!)
+    // Spawn distant road police reinforcements ONLY while actively pursued (never popping while evading!)
     policeSpawnTimer -= dt;
-    const activeCops = entities.npcs.filter(n=>!n.dead && n.isCop && dist2D(n.x,n.z,p.x,p.z)<95).length +
-      entities.vehicles.reduce((sum,v)=>sum+(!v.dead && v.isAi && dist2D(v.x,v.z,p.x,p.z)<115?v.passengers:0),0);
-    const targetCops = Math.min(8, 1 + state.wanted * 2);
-    if (state.wanted && state.lastReport && state.time-state.lastReport.time<6 && policeSpawnTimer <= 0 && activeCops < targetCops && entities.vehicles.filter(v=>v.reinforcement && v.isAi).length<8) {
-      policeSpawnTimer = Math.max(4.5, 10 - state.wanted * 1.2);
-      entities.spawnPoliceReinforcement(state.lastReport, state.wanted >= 3,hidden);
+    const activeCops = entities.npcs.filter((n) => !n.dead && n.isCop && dist2D(n.x, n.z, p.x, p.z) < 95).length +
+      entities.vehicles.reduce((sum, v) => sum + (!v.dead && v.isAi && v.spec.isPolice && dist2D(v.x, v.z, p.x, p.z) < 115 ? v.passengers : 0), 0);
+    const targetCops = Math.min(6, Math.ceil(state.wanted * 1.4));
+    const recentlySeen = state.policeSpotted || (state.lastReport && state.time - state.lastReport.time < 5);
+    if (state.wanted && recentlySeen && policeSpawnTimer <= 0 && activeCops < targetCops && entities.vehicles.filter((v) => v.reinforcement && v.isAi).length < 6) {
+      policeSpawnTimer = Math.max(7.5, 14 - state.wanted * 1.4);
+      entities.spawnPoliceReinforcement(state.lastReport, state.wanted >= 3, hidden);
     }
 
     // Police Chopper at ★4+
     if (state.policeSpotted && state.wanted >= 4 && !entities.getChopper()) entities.spawnChopper(p);
     // Roadblock ahead at ★3+
     roadblockTimer -= dt;
-    if (state.policeSpotted && p.vehicle && state.wanted >= 3 && roadblockTimer <= 0 && entities.roadblocks.length < 3) {
-      roadblockTimer = 18;
+    if (state.policeSpotted && p.vehicle && !p.vehicle.spec.isHeli && state.wanted >= 3 && roadblockTimer <= 0 && entities.roadblocks.length < 3) {
+      roadblockTimer = 20;
       const fx = p.vehicle ? Math.sin(p.vehicle.yaw) : -Math.sin(p.yaw);
       const fz = p.vehicle ? Math.cos(p.vehicle.yaw) : -Math.cos(p.yaw);
       const rx = p.x + fx * 68, rz = p.z + fz * 68;
@@ -1893,37 +2230,37 @@ function updateRestrictedZonesAndWanted(dt) {
     }
   }
   // Update Police Chopper
-  const ch = entities.getChopper();
-  if (ch) {
-    ch.visual.mainRotor.rotation.y += dt * 26;
-    ch.visual.tailRotor.rotation.x += dt * 32;
-    if (ch.crashing) {
-      ch.vy -= 14 * dt;
-      ch.y += ch.vy * dt;
-      ch.visual.group.rotation.z += dt * 2.5;
-      ch.visual.group.position.set(ch.x, ch.y, ch.z);
-      if (Math.random() < 0.8) vfx.spawnSmoke(ch.x, ch.y, ch.z, 1, 1.2);
-      if (ch.y <= Math.max(OCEAN_Y, getTerrainHeight(ch.x, ch.z)) + 1.5) {
-        triggerExplosion(ch.x, ch.y, ch.z, 18, 42);
+  const activeCh = entities.getChopper();
+  if (activeCh) {
+    activeCh.visual.mainRotor.rotation.y += dt * 26;
+    activeCh.visual.tailRotor.rotation.x += dt * 32;
+    if (activeCh.crashing) {
+      activeCh.vy -= 14 * dt;
+      activeCh.y += activeCh.vy * dt;
+      activeCh.visual.group.rotation.z += dt * 2.5;
+      activeCh.visual.group.position.set(activeCh.x, activeCh.y, activeCh.z);
+      if (Math.random() < 0.8) vfx.spawnSmoke(activeCh.x, activeCh.y, activeCh.z, 1, 1.2);
+      if (activeCh.y <= Math.max(OCEAN_Y, getTerrainHeight(activeCh.x, activeCh.z)) + 1.5) {
+        triggerExplosion(activeCh.x, activeCh.y, activeCh.z, 18, 42);
         entities.clearChopper();
       }
     } else {
       const orbitA = state.time * 0.55;
-      const center=searchPoint(state,ch);
+      const center=searchPoint(state,activeCh);
       const tx = center.x + Math.cos(orbitA) * 34;
       const tz = center.z + Math.sin(orbitA) * 34;
       const ty = Math.max(30, getTerrainHeight(tx, tz) + 24);
-      ch.x += (tx - ch.x) * dt * 1.4;
-      ch.z += (tz - ch.z) * dt * 1.4;
-      ch.y += (ty - ch.y) * dt * 1.6;
-      ch.yaw = Math.atan2(center.x - ch.x, center.z - ch.z);
-      ch.visual.group.position.set(ch.x, ch.y, ch.z);
-      ch.visual.group.rotation.y = ch.yaw;
-      ch.fireCd -= dt;
-      if (state.policeSpotted && ch.fireCd <= 0 && hasSight(ch,p,world,entities.vehicles,-1,52)) {
-        ch.fireCd = 2.0;
-        vfx.spawnTracer(ch.x, ch.y - 1.2, ch.z, p.x + (Math.random() - 0.5) * 3, p.y + 1, p.z + (Math.random() - 0.5) * 3, 0xf87171);
-        if (Math.random() < 0.35) damagePlayer(7, '경찰 헬기 사격',ch);
+      activeCh.x += (tx - activeCh.x) * dt * 1.4;
+      activeCh.z += (tz - activeCh.z) * dt * 1.4;
+      activeCh.y += (ty - activeCh.y) * dt * 1.6;
+      activeCh.yaw = Math.atan2(center.x - activeCh.x, center.z - activeCh.z);
+      activeCh.visual.group.position.set(activeCh.x, activeCh.y, activeCh.z);
+      activeCh.visual.group.rotation.y = activeCh.yaw;
+      activeCh.fireCd -= dt;
+      if (state.policeSpotted && activeCh.fireCd <= 0 && hasSight(activeCh,p,world,entities.vehicles,-1,52)) {
+        activeCh.fireCd = 2.0;
+        vfx.spawnTracer(activeCh.x, activeCh.y - 1.2, activeCh.z, p.x + (Math.random() - 0.5) * 3, p.y + 1, p.z + (Math.random() - 0.5) * 3, 0xf87171);
+        if (Math.random() < 0.35) damagePlayer(7, '경찰 헬기 사격',activeCh);
       }
     }
   }
@@ -2079,6 +2416,8 @@ function updateNPCs(dt) {
   }
 }
 
+const seatLocal = new THREE.Vector3();
+
 function updateFirstPersonCameraAndRig(dt) {
   const p = state.player;
   const baseFov = state.settings.fov;
@@ -2091,29 +2430,41 @@ function updateFirstPersonCameraAndRig(dt) {
     const sp = v.spec;
     const speedRatio = clamp(Math.abs(v.speed) / sp.maxSpd, 0, 1.3);
 
-    // Position cockpit & camera at vehicle's driver seat with slope pitch/roll!
+    // Position 360° cockpit at vehicle centerline and offset camera to RHD driver seat (seatX < 0 = RIGHT side)!
     const sinY = Math.sin(v.yaw), cosY = Math.cos(v.yaw);
     const bob = sp.isBoat ? Math.sin(state.time * 2.4 + v.x * 0.08 + v.z * 0.08) * 0.11 : 0;
     if(p.viewY===null || Math.abs(v.y-p.viewY)>1.5) p.viewY=v.y;
     p.viewY+=(v.y-p.viewY)*(1-Math.exp(-17*dt));
-    const seatX = v.x + sinY * sp.eyeZ;
-    const seatY = p.viewY + sp.eyeY + bob;
-    const seatZ = v.z + cosY * sp.eyeZ;
+    const centerX = v.x + sinY * sp.eyeZ;
+    const centerY = p.viewY + sp.eyeY + bob;
+    const centerZ = v.z + cosY * sp.eyeZ;
 
-    cockpitAnchor.position.set(seatX, seatY, seatZ);
+    cockpitAnchor.position.set(centerX, centerY, centerZ);
     cockpitAnchor.rotation.order = 'YXZ';
     cockpitAnchor.rotation.set(v.pitch, v.yaw, v.roll);
+    cockpitAnchor.updateMatrixWorld();
 
-    if (activeCockpit && activeCockpit.userData.wheel) {
-      if (activeCockpit.userData.isHandlebar) {
-        activeCockpit.userData.wheel.rotation.y = v.steer * 0.42;
-      } else {
-        activeCockpit.userData.wheel.rotation.z = -v.steer * 1.45;
+    if (activeCockpit) {
+      if (activeCockpit.userData.wheel) {
+        if (activeCockpit.userData.isHandlebar) {
+          activeCockpit.userData.wheel.rotation.y = v.steer * 0.42;
+        } else {
+          activeCockpit.userData.wheel.rotation.z = -v.steer * 1.45;
+        }
+      }
+      if (activeCockpit.userData.mainRotor) {
+        activeCockpit.userData.mainRotor.rotation.y += dt * (1.2 + (v.rotorRpm || 0) * 26);
+      }
+      if (activeCockpit.userData.cyclic) {
+        activeCockpit.userData.cyclic.rotation.x = v.pitch * 1.2;
+        activeCockpit.userData.cyclic.rotation.z = -v.roll * 1.2;
       }
     }
 
-    // Camera looks forward along vehicle + driver free-look offset!
-    camera.position.set(seatX, seatY, seatZ);
+    // Offset camera to driver seat (Right-Hand Drive when seatX < 0) in cockpit local space
+    seatLocal.set(sp.seatX || 0, 0, 0);
+    cockpitAnchor.localToWorld(seatLocal);
+    camera.position.copy(seatLocal);
     camera.rotation.order = 'YXZ';
     // Note: vehicle faces +Z when yaw=0, whereas Three.js camera looks down -Z, so add Math.PI!
     camera.rotation.set(
@@ -2142,13 +2493,15 @@ function updateFirstPersonCameraAndRig(dt) {
     const shakeY=Math.cos(state.time*31)*state.shake*0.032;
     if(p.viewY===null || Math.abs(p.viewY-p.y)>0.8 || !p.onGround) p.viewY=p.y;
     p.viewY+=(p.y-p.viewY)*(1-Math.exp(-22*dt));
+    const wastedLift = state.wastedTimer > 0 ? clamp((3.1 - state.wastedTimer) * 0.85, 0, 2.2) : 0;
+    const wastedTilt = state.wastedTimer > 0 ? clamp((3.1 - state.wastedTimer) * 0.14, 0, 0.35) : 0;
     camera.position.set(
       p.x + Math.cos(p.yaw) * bobX + shakeX,
-      p.viewY + p.eyeCurH + bobY - p.landDip + shakeY,
+      p.viewY + p.eyeCurH + bobY - p.landDip + shakeY + wastedLift,
       p.z - Math.sin(p.yaw) * bobX
     );
     camera.rotation.order = 'YXZ';
-    camera.rotation.set(p.pitch-flinch*.018, p.yaw, p.strafeRoll+tilt);
+    camera.rotation.set(p.pitch - flinch * 0.018 - wastedTilt * 0.4, p.yaw, p.strafeRoll + tilt + wastedTilt);
 
     const w = state.weapons[p.weaponIdx];
     const targetFov = state.aimZoom ? (w.zoomFov || 54) : (baseFov + (sprinting ? 6.5 : 0));
@@ -2196,13 +2549,22 @@ function updateFirstPersonCameraAndRig(dt) {
         fpMount.rotation.x -= sw * 0.85;
         fpMount.position.x -= sw * 0.35;
       }
-      if (wm.userData.slide) wm.userData.slide.position.z = 0.13 - p.recoilAnim * 0.065;
+      if (wm.userData.slide) {
+        wm.userData.slide.userData.baseZ ??= wm.userData.slide.position.z;
+        wm.userData.slide.position.z = wm.userData.slide.userData.baseZ - p.recoilAnim * 0.065;
+      }
+      if (wm.userData.bolt) {
+        wm.userData.bolt.userData.baseZ ??= wm.userData.bolt.position.z;
+        wm.userData.bolt.position.z = wm.userData.bolt.userData.baseZ - p.recoilAnim * 0.055;
+      }
       if (wm.userData.pump) {
+        wm.userData.pump.userData.baseZ ??= wm.userData.pump.position.z;
         const rack = p.swingAnim > 0.12 && p.swingAnim < 0.78 ? Math.sin(((p.swingAnim - 0.12) / 0.66) * Math.PI) * 0.11 : 0;
-        wm.userData.pump.position.z = 0.34 - rack;
+        wm.userData.pump.position.z = wm.userData.pump.userData.baseZ - rack;
       }
       if (wm.userData.mag) {
-        wm.userData.mag.position.y = -0.10 - reloadDip * 0.45;
+        wm.userData.mag.userData.baseY ??= wm.userData.mag.position.y;
+        wm.userData.mag.position.y = wm.userData.mag.userData.baseY - reloadDip * 0.45;
       }
       if (wm.userData.barrels) {
         wm.userData.barrels.rotation.z += dt * (2.5 + p.minigunSpin * 42);
@@ -2220,14 +2582,14 @@ function updateContextPromptsAndRegion() {
   const reg = getRegionInfo(p.x, p.z);
   state.regionName = reg.name;
   state.regionSub = reg.sub;
-  if (reg.name !== lastRegionName && state.started) {
+  if (reg.name !== lastRegionName && state.started && !state.cutscene) {
     lastRegionName = reg.name;
     ui.showDistrictBanner(reg.name, reg.sub);
   }
 
   // On-demand interact prompt
   let prompt = '';
-  if (!p.vehicle) {
+  if (!p.vehicle && !state.cutscene) {
     for (const it of world.interactables) {
       if (dist2D(p.x, p.z, it.x, it.z) <= it.radius) {
         prompt = it.prompt;
@@ -2243,7 +2605,7 @@ function updateContextPromptsAndRegion() {
 }
 
 // =========================================================================
-// 11. MAIN ANIMATION LOOP (With Slow-Mo TimeScale for GTA Weapon Wheel!)
+// 11. MAIN ANIMATION LOOP (With Slow-Mo TimeScale for GTA Wheel & Wasted!)
 // =========================================================================
 let lastTime = performance.now();
 
@@ -2269,7 +2631,7 @@ function animate(now) {
   if (state.paused || state.exited || !state.pointerLocked) return;
 
   adjustResolution(rawDt);
-  const timeScale = state.wheelOpen ? 0.22 : 1.0;
+  const timeScale = state.wastedTimer > 0 ? 0.25 : state.wheelOpen ? 0.22 : 1.0;
   const dt = rawDt * timeScale;
   state.time += dt;
 
@@ -2287,7 +2649,7 @@ function animate(now) {
   if (flashLight.intensity > 0) flashLight.intensity = Math.max(0, flashLight.intensity - rawDt * 38);
 
   // Slow out-of-combat HP recovery up to 50 HP
-  if (state.wastedTimer <= 0 && p.hp > 0 && p.hp < 50 && state.time - p.lastDamageTime > 5.5) {
+  if (state.wastedTimer <= 0 && !state.cutscene && p.hp > 0 && p.hp < 50 && state.time - p.lastDamageTime > 5.5) {
     p.hp = Math.min(50, p.hp + dt * 5.0);
   }
 
@@ -2304,10 +2666,16 @@ function animate(now) {
     }
   }
 
-  // Wasted / Busted respawn timer
+  // Wasted / Busted slow-mo countdown -> smooth black fade -> hospital/precinct respawn cutscene!
   if (state.wastedTimer > 0) {
     state.wastedTimer -= rawDt;
-    if (state.wastedTimer <= 0) finishRespawn();
+    if (state.wastedTimer < 0.65 && state.wastedTimer > 0) {
+      ui.setFade(clamp((0.65 - state.wastedTimer) / 0.65, 0, 1));
+    }
+    if (state.wastedTimer <= 0) {
+      state.wastedTimer = 0;
+      finishRespawn();
+    }
   }
 
   // Interactable cooldowns
@@ -2348,8 +2716,10 @@ function animate(now) {
   // Cap the physics step even on slower devices.
   const steps=Math.max(1,Math.ceil(dt*60-1e-6));
   for(let k=0;k<steps;k++) {
-    if(p.vehicle) updatePlayerVehicle(dt/steps);
-    else updatePlayerOnFoot(dt/steps);
+    if (!state.cutscene) {
+      if(p.vehicle) updatePlayerVehicle(dt/steps);
+      else updatePlayerOnFoot(dt/steps);
+    }
     updateVehiclesAIAndCollisions(dt/steps);
   }
   updateRestrictedZonesAndWanted(dt);
@@ -2394,22 +2764,25 @@ function animate(now) {
   }
   skyDome.position.copy(camera.position);
 
-  updateFirstPersonCameraAndRig(rawDt);
+  if (state.cutscene) updateCutscene(rawDt);
+  else updateFirstPersonCameraAndRig(rawDt);
+
   camera.updateMatrixWorld();
   viewBounds.setFromProjectionMatrix(clipMatrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
   for(const n of entities.npcs)if(!n.exit&&!n.ride)n.rig.root.visible=actorVisible(n,2);
   for(const v of entities.vehicles)v.visual.root.visible=v!==p.vehicle&&actorVisible(v,Math.max(4,v.spec.l));
   updateContextPromptsAndRegion();
 
-  // Continuous engine / boat / bike / siren / chopper / minigun sound synthesis
-  let vehMode = null, spdRatio = 0;
-  if (p.vehicle) {
-    vehMode = p.vehicle.spec.isBoat ? 'boat' : p.vehicle.spec.isMoto ? 'moto' : p.vehicle.spec.isSport ? 'sport' : 'car';
+  // Continuous engine / heli / boat / bike / siren / chopper / minigun sound synthesis
+  let vehMode = null, spdRatio = 0, heliRpm = 0;
+  if (p.vehicle && !state.cutscene) {
+    vehMode = p.vehicle.spec.isHeli ? 'heli' : p.vehicle.spec.isBoat ? 'boat' : p.vehicle.spec.isMoto ? 'moto' : p.vehicle.spec.isSport ? 'sport' : 'car';
     spdRatio = clamp(Math.abs(p.vehicle.speed) / p.vehicle.spec.maxSpd, 0, 1.2);
+    heliRpm = p.vehicle.spec.isHeli ? (p.vehicle.rotorRpm || 0) : 0;
   }
-  const sirenVol = state.wanted > 0 || (p.vehicle && p.vehicle.sirenOn) ? 0.65 : 0;
-  const chopperVol = entities.getChopper() ? 0.75 : 0;
-  sfx.updateContinuous(state.time, vehMode, spdRatio, sirenVol, chopperVol, p.minigunSpin);
+  const sirenVol = !state.cutscene && (state.wanted > 0 || (p.vehicle && p.vehicle.sirenOn)) ? (state.policeSpotted || p.vehicle?.sirenOn ? 0.65 : 0.25) : 0;
+  const chopperVol = state.cutscene ? 0 : Math.max(entities.getChopper() ? 0.75 : 0, heliRpm * 0.85);
+  sfx.updateContinuous(state.time, vehMode, spdRatio, sirenVol, chopperVol, p.minigunSpin, heliRpm);
 
   ui.updateHUD(rawDt, entities, world);
   renderer.render(scene, camera);

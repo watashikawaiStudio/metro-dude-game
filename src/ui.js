@@ -11,6 +11,7 @@ const $ = (id) => document.getElementById(id);
 export function createUI(state, cb) {
   const titleScreen = $('titleScreen');
   const hud = $('hud');
+  const radarFrame = $('radarFrame');
   const radarCanvas = $('radarCanvas');
   const rctx = radarCanvas.getContext('2d');
   const hpFill = $('hpFill');
@@ -25,6 +26,7 @@ export function createUI(state, cb) {
   const missionBadge = $('missionBadge');
   const speedoHud = $('speedoHud');
   const speedVal = $('speedVal');
+  const speedUnit = $('speedUnit');
   const vehNameHud = $('vehNameHud');
   const vehHpFill = $('vehHpFill');
   const districtBanner = $('districtBanner');
@@ -60,6 +62,10 @@ export function createUI(state, cb) {
   const wastedOverlay = $('wastedOverlay');
   const wastedTitle = $('wastedTitle');
   const wastedSub = $('wastedSub');
+  const cutsceneOverlay = $('cutsceneOverlay');
+  const csTitle = $('csTitle');
+  const csSub = $('csSub');
+  const fadeScreen = $('fadeScreen');
 
   let activeShopTab = 'guns';
   let bannerTimer = 0;
@@ -368,14 +374,14 @@ export function createUI(state, cb) {
         btn.onclick = () => { cb.onBuyWeapon(parseInt(btn.dataset.buyWep, 10)); renderShop(); };
       });
     } else if (activeShopTab === 'vehicles') {
-      $('shopHeaderTitle').textContent = 'SUNSET AUTO 차량 & 보트 대리점 (11종)';
+      $('shopHeaderTitle').textContent = 'SUNSET AUTO 차량 · 보트 · 헬기 대리점 (12종)';
       let html = '<div class="item-grid">';
       for (const key of VEHICLE_ORDER) {
         const sp = VEHICLE_SPECS[key];
         const hex = '#' + sp.color.toString(16).padStart(6, '0');
-        const spdPct = Math.min(100, Math.round((sp.maxSpd / 56) * 100));
+        const spdPct = Math.min(100, Math.round((sp.maxSpd / 58) * 100));
         const accPct = Math.min(100, Math.round((sp.accel / 48) * 100));
-        const badge = sp.isBoat ? '🌊 해상 보트' : sp.isMoto ? '🏍️ 바이크' : sp.isOffroad ? '🏔️ 산악 오프로드' : sp.isPolice ? '🚓 경찰 특수' : '🚗 스트리트';
+        const badge = sp.isHeli ? '🚁 항공 헬기' : sp.isBoat ? '🌊 해상 보트' : sp.isMoto ? '🏍️ 바이크' : sp.isOffroad ? '🏔️ 산악 오프로드' : sp.isPolice ? '🚓 경찰 특수' : '🚗 스트리트';
         html += `
           <div class="item-card">
             <div class="item-top">
@@ -402,6 +408,7 @@ export function createUI(state, cb) {
     } else {
       $('shopHeaderTitle').textContent = 'BIG ECHO ISLAND · 빠른 이동';
       const tpList = [
+        ['helipad', '🚁 다운타운 헬리포트 (헬기 탑승)'],
         ...['cityHall','port','beachWest','lake','crest','pinehill','cliffside','east','works','wharf','plaza','cape','airfield','farms','laguna','point'].map(k=>[k,LANDMARKS[k].name]),
         ['safehouse', '🏠 내 집 · 카사 델 솔'],
         ['gunShop', '🔫 AMMU-NATION 총포상'],
@@ -608,16 +615,36 @@ export function createUI(state, cb) {
     wastedTitle.style.color = color;
     wastedSub.textContent = sub;
     wastedOverlay.style.display = 'flex';
+    document.body.classList.add('wasted-fx');
   }
-  function hideWasted() { wastedOverlay.style.display = 'none'; }
+  function hideWasted() {
+    wastedOverlay.style.display = 'none';
+    document.body.classList.remove('wasted-fx');
+  }
+  function setCutscene(active, title = '', sub = '') {
+    if (active) {
+      csTitle.textContent = title;
+      csSub.textContent = sub;
+      cutsceneOverlay.style.display = 'block';
+      requestAnimationFrame(() => cutsceneOverlay.classList.add('active'));
+      hud.style.opacity = '0';
+    } else {
+      cutsceneOverlay.classList.remove('active');
+      cutsceneOverlay.style.display = 'none';
+      hud.style.opacity = '1';
+    }
+  }
+  function setFade(opacity) {
+    fadeScreen.style.opacity = String(Math.max(0, Math.min(1, opacity)));
+  }
 
   // =========================================================================
   // REAL-TIME MINIMAL HUD & CIRCULAR CALIFORNIA RADAR RENDERER
   // =========================================================================
-  function drawRadar(entities) {
+  function drawRadar(entities, world) {
     const p = state.player;
     const W = 150, H = 150, half = 75;
-    const scale = 0.34; // world meters -> radar pixels (shows ~220m radius around player!)
+    const scale = p.vehicle?.spec?.isHeli ? 0.22 : 0.34;
     const heading = p.vehicle ? (p.vehicle.yaw + Math.PI) : p.yaw;
 
     rctx.clearRect(0, 0, W, H);
@@ -660,6 +687,23 @@ export function createUI(state, cb) {
       rctx.restore();
     }
 
+    // Island Helipad 'H' Pips on radar!
+    for (const hp of world?.helipads || []) {
+      const rx = (hp.x - p.x) * scale;
+      const rz = (hp.z - p.z) * scale;
+      if (Math.hypot(rx, rz) > 68) continue;
+      rctx.save();
+      rctx.translate(rx, rz);
+      rctx.rotate(-heading);
+      rctx.fillStyle = '#0f172a';
+      rctx.strokeStyle = '#facc15';
+      rctx.lineWidth = 1.2;
+      rctx.beginPath(); rctx.arc(0, 0, 6.5, 0, Math.PI * 2); rctx.fill(); rctx.stroke();
+      rctx.fillStyle = '#facc15';
+      rctx.fillText('H', 0, 0.5);
+      rctx.restore();
+    }
+
     // Mission beacon
     if (state.mission) {
       const rx = (state.mission.x - p.x) * scale;
@@ -670,23 +714,63 @@ export function createUI(state, cb) {
       rctx.beginPath(); rctx.arc(rx * cl, rz * cl, 5, 0, Math.PI * 2); rctx.fill();
     }
 
+    // GTA-Style Police Search Vision Cones & Unit Blips when Wanted!
+    const drawSearchCone = (ux, uz, uyaw, rangeM, halfArc = 0.62) => {
+      const rx = (ux - p.x) * scale, rz = (uz - p.z) * scale;
+      if (Math.hypot(rx, rz) > 85) return;
+      const rPx = rangeM * scale;
+      // Forward vector in world XZ is (sin(yaw), cos(yaw)) -> canvas angle atan2(cos, sin)
+      const ang = Math.atan2(Math.cos(uyaw), Math.sin(uyaw));
+      rctx.fillStyle = state.policeSpotted ? 'rgba(239, 68, 68, 0.24)' : 'rgba(59, 130, 246, 0.24)';
+      rctx.beginPath();
+      rctx.moveTo(rx, rz);
+      rctx.arc(rx, rz, rPx, ang - halfArc, ang + halfArc);
+      rctx.closePath();
+      rctx.fill();
+    };
+
+    if (state.wanted >= 1) {
+      for (const v of entities.vehicles) {
+        if (v.dead || !v.isAi || !v.spec.isPolice) continue;
+        drawSearchCone(v.x, v.z, v.yaw, 55, 0.55);
+        const rx = (v.x - p.x) * scale, rz = (v.z - p.z) * scale;
+        if (Math.hypot(rx, rz) <= 68) {
+          rctx.fillStyle = Math.floor(state.time * 8) % 2 === 0 ? '#ef4444' : '#3b82f6';
+          rctx.beginPath(); rctx.arc(rx, rz, 3.8, 0, Math.PI * 2); rctx.fill();
+        }
+      }
+      const ch = entities.getChopper?.();
+      if (ch && !ch.crashing) {
+        const rx = (ch.x - p.x) * scale, rz = (ch.z - p.z) * scale;
+        if (Math.hypot(rx, rz) <= 72) {
+          rctx.fillStyle = 'rgba(239, 68, 68, 0.18)';
+          rctx.beginPath(); rctx.arc(rx, rz, 28 * scale, 0, Math.PI * 2); rctx.fill();
+          rctx.fillStyle = '#ffffff';
+          rctx.strokeStyle = '#ef4444';
+          rctx.lineWidth = 1.5;
+          rctx.beginPath(); rctx.arc(rx, rz, 4.2, 0, Math.PI * 2); rctx.fill(); rctx.stroke();
+        }
+      }
+    }
+
     // Hostile NPCs / Active Cops ONLY (no cluttering peaceful civilians!)
     for (const n of entities.npcs) {
       if (n.dead || n.ride) continue;
       const isThreat = n.hostile || (n.isCop && state.wanted >= 1);
       if (!isThreat) continue;
+      if (n.isCop && state.wanted >= 1) drawSearchCone(n.x, n.z, n.yaw, 42, 0.58);
       const rx = (n.x - p.x) * scale, rz = (n.z - p.z) * scale;
       if (Math.hypot(rx, rz) > 68) continue;
       rctx.fillStyle = n.isCop ? (Math.floor(state.time * 8) % 2 === 0 ? '#ef4444' : '#3b82f6') : '#f97316';
       rctx.beginPath(); rctx.arc(rx, rz, 3.2, 0, Math.PI * 2); rctx.fill();
     }
 
-    // Own/parked nearby vehicles as tiny crisp dots
+    // Own/parked nearby vehicles (helicopters highlighted in cyan!)
     for (const v of entities.vehicles) {
       if (v.dead || v === p.vehicle || v.isAi) continue;
       const rx = (v.x - p.x) * scale, rz = (v.z - p.z) * scale;
       if (Math.hypot(rx, rz) > 66) continue;
-      rctx.fillStyle = v.spec.isBoat ? '#38bdf8' : '#e2e8f0';
+      rctx.fillStyle = v.spec.isHeli ? '#22d3ee' : v.spec.isBoat ? '#38bdf8' : '#e2e8f0';
       rctx.fillRect(rx - 2, rz - 2, 4, 4);
     }
 
@@ -718,7 +802,7 @@ export function createUI(state, cb) {
     rctx.stroke();
   }
 
-  function updateHUD(dt, entities) {
+  function updateHUD(dt, entities, world) {
     const p = state.player;
 
     // Vitals
@@ -739,15 +823,20 @@ export function createUI(state, cb) {
       reloadTrack.style.display = 'none';
     }
 
-    // On-Demand Wanted Stars (hidden at 0!)
+    // GTA-Style Wanted Stars (NO countdown timer! Solid siren flash when spotted, blinking when cops are searching!)
     if (state.wanted > 0) {
       wantedStars.style.display = 'flex';
-      wantedStars.dataset.status = state.policeSpotted ? (state.wanted===1?'체포 시도':'추격 중') :
-        '주변 수색  '+Math.ceil(state.wantedDecayTimer)+'초';
-      wantedStars.classList.toggle('pulse', state.policeSpotted);
+      wantedStars.classList.toggle('spotted', !!state.policeSpotted);
+      wantedStars.classList.toggle('searching', !state.policeSpotted);
+      const evadeRatio = state.evadeDuration > 0 ? state.evadeProgress / state.evadeDuration : 0;
+      wantedStars.classList.toggle('fading', !state.policeSpotted && evadeRatio > 0.65);
       starEls.forEach((s, i) => s.classList.toggle('lit', i < state.wanted));
+      radarFrame.classList.toggle('wanted-spotted', !!state.policeSpotted);
+      radarFrame.classList.toggle('wanted-searching', !state.policeSpotted);
     } else {
       wantedStars.style.display = 'none';
+      wantedStars.classList.remove('spotted', 'searching', 'fading');
+      radarFrame.classList.remove('wanted-spotted', 'wanted-searching');
     }
 
     // On-Demand Mission Badge
@@ -758,20 +847,32 @@ export function createUI(state, cb) {
       missionBadge.style.display = 'none';
     }
 
-    // Driving-Only Speedometer
+    // Driving / Flying Speedometer & Altimeter
     if (p.vehicle) {
       speedoHud.style.display = 'flex';
-      const kmh = Math.round(Math.abs(p.vehicle.speed) * 3.6);
+      const v = p.vehicle;
+      const kmh = Math.round((v.spec.isHeli ? Math.hypot(v.vx, v.vz) : Math.abs(v.speed)) * 3.6);
       speedVal.textContent = kmh;
-      speedVal.style.color = p.vehicle.boost ? '#facc15' : '#f8fafc';
-      vehNameHud.textContent = p.vehicle.burning ? "화재 · "+Math.ceil(p.vehicle.burnTimer)+"초" : (p.vehicle.airborne?"공중 · ":"") + Math.ceil(p.vehicle.hp/p.vehicle.maxHp*100)+"% · "+ (p.vehicle.speed < -0.1 ? 'R  ·  ' : '') + p.vehicle.spec.label;
-      const vPct = Math.max(0, (p.vehicle.hp / p.vehicle.maxHp) * 100);
+      speedVal.style.color = v.boost ? '#facc15' : v.spec.isHeli ? '#38bdf8' : '#f8fafc';
+      if (v.spec.isHeli) {
+        const alt = Math.max(0, Math.round(v.y - Math.max(OCEAN_Y, getTerrainHeight(v.x, v.z))));
+        speedUnit.textContent = `KM/H · ALT ${alt}M`;
+        vehNameHud.textContent = v.burning
+          ? `화재 · ${Math.ceil(v.burnTimer)}초`
+          : `SPACE 상승 · SHIFT 하강 · ${v.spec.label}`;
+      } else {
+        speedUnit.textContent = 'KM/H';
+        vehNameHud.textContent = v.burning
+          ? '화재 · ' + Math.ceil(v.burnTimer) + '초'
+          : (v.airborne ? '공중 · ' : '') + Math.ceil((v.hp / v.maxHp) * 100) + '% · ' + (v.speed < -0.1 ? 'R  ·  ' : '') + v.spec.label;
+      }
+      const vPct = Math.max(0, (v.hp / v.maxHp) * 100);
       vehHpFill.style.width = `${vPct}%`;
       vehHpFill.style.background = vPct < 30 ? '#ef4444' : vPct < 60 ? '#facc15' : '#4ade80';
       reticle.style.display = 'none';
     } else {
       speedoHud.style.display = 'none';
-      reticle.style.display = state.wheelOpen ? 'none' : 'block';
+      reticle.style.display = state.wheelOpen || state.cutscene ? 'none' : 'block';
     }
 
     // Reticle bloom & Hitmarker
@@ -804,7 +905,7 @@ export function createUI(state, cb) {
     }
 
     // On-Demand Interaction Prompt
-    if (state.promptText && !state.wheelOpen) {
+    if (state.promptText && !state.wheelOpen && !state.cutscene) {
       promptBar.style.display = 'block';
       promptBar.textContent = state.promptText;
     } else {
@@ -821,11 +922,10 @@ export function createUI(state, cb) {
     speedLines.style.opacity = state.speedLines.toFixed(2);
     bloodVignette.style.opacity = (state.bloodFlash * 0.85).toFixed(2);
 
-    drawRadar(entities);
+    drawRadar(entities, world);
   }
 
   return {
-
     isModalOpen,
     openShop,
     closeAllModals,
@@ -837,6 +937,8 @@ export function createUI(state, cb) {
     showDistrictBanner,
     showWasted,
     hideWasted,
+    setCutscene,
+    setFade,
     updateHUD,
   };
 }

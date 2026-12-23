@@ -247,6 +247,32 @@ export function buildBigEchoCity({
   }
 
   // =========================================================================
+  // 1B. ISLAND-WIDE AVIATION HELIPADS (7 Walkable Landing Pads w/ H Markings)
+  // =========================================================================
+  const helipads = [];
+  const helipadSites = [
+    { id: 'downtown',  name: '다운타운 헬리포트',   x: 112,   z: 180,  fixedY: DOWNTOWN_Y, hasHeli: true,  yaw: -Math.PI * 0.5 },
+    { id: 'airport',   name: '빅 에코 공항 헬기장', x: 1426,  z: -308, fixedY: DOWNTOWN_Y, hasHeli: true,  yaw: Math.PI * 0.5 },
+    { id: 'harbor',    name: '사우스 하버 헬기장',  x: -38,   z: 1072, fixedY: DOWNTOWN_Y, hasHeli: true,  yaw: Math.PI },
+    { id: 'cityhall',  name: '시청 광장 헬기장',    x: -714,  z: 210,  fixedY: DOWNTOWN_Y, hasHeli: false, yaw: 0 },
+    { id: 'hillcrest', name: '힐크레스트 전망 헬기장', x: -505, z: -960, fixedY: undefined, hasHeli: true,  yaw: 0.4 },
+    { id: 'sunset',    name: '선셋 비치 헬기장',    x: -1505, z: -430, fixedY: undefined,  hasHeli: false, yaw: -Math.PI * 0.5 },
+    { id: 'fortmesa',  name: '포트 메사 군사 헬기장', x: 152, z: -126, fixedY: undefined,  hasHeli: true,  yaw: Math.PI },
+  ];
+  for (const hp of helipadSites) {
+    const baseY = hp.fixedY !== undefined ? hp.fixedY : getTerrainHeight(hp.x, hp.z);
+    const placed = tryPlace('helipad', hp.x, hp.z, 0, {
+      fixedY: baseY, collider: false, ignoreOcc: true, allowRoad: true, margin: 0, tag: 'H', mapColor: '#64748b',
+    });
+    if (placed) {
+      const deckY = baseY + 0.38;
+      ramps.push({ x0: hp.x - 8.2, x1: hp.x + 8.2, z0: hp.z - 8.2, z1: hp.z + 8.2, y0: deckY, y1: deckY, dir: 'flat' });
+      markOcc(hp.x - 10.5, hp.z - 10.5, hp.x + 10.5, hp.z + 10.5);
+      helipads.push({ ...hp, y: deckY });
+    }
+  }
+
+  // =========================================================================
   // 2. BIG ECHO AIRPORT (Runway, Taxiway, Terminal, ATC Tower, Hangars, Jets)
   // =========================================================================
   {
@@ -847,5 +873,6 @@ export function buildBigEchoCity({
     sampleCounts,
     animatedRotors,
     animatedRadars,
+    helipads,
   };
 }

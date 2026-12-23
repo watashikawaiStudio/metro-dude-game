@@ -1370,6 +1370,28 @@ export const OBJECT_SAMPLES = {
       a.b('wood', 2.4, 0.0, 2.8, 1.6, 1.1, 1.4, 0.24);
     }
   ),
+
+  // 24) Aviation Helipad Landing Zone (Concrete Pad + Yellow Ring & H + Corner Beacons + Windsock)
+  helipad: defSample(
+    { id: 'helipad', category: 'aviation', label: '헬리콥터 착륙장 (H)', w: 16.5, d: 16.5, h: 0.45, mapColor: '#475569' },
+    (a) => {
+      // Concrete foundation skirt & raised landing deck (flush at y = 0.36m)
+      a.b('concrete', 0, -2.4, 0, 16.8, 2.74, 16.8, 0.12);
+      // Top painted H pad surface (exact 0..1 UVs so the whole H & yellow circle map cleanly!)
+      a.b('helipad', 0, 0.34, 0, 16.0, 0.04, 16.0, 0);
+      // 4 perimeter corner aviation safety lights & bumper curbs
+      for (const sx of [-7.6, 7.6]) {
+        for (const sz of [-7.6, 7.6]) {
+          a.b('darkMetal', sx, 0.36, sz, 0.55, 0.24, 0.55, 0);
+          a.sphere('beaconRed', 0.16, sx, 0.72, sz, 7);
+        }
+      }
+      // Corner windsock pole + orange/white segmented wind cone
+      a.cyl('brushedSteel', 0.06, 0.08, 4.4, 7, 8.0, 2.55, -8.0);
+      a.cone('steelOrange', 0.26, 0.9, 8, 8.55, 4.55, -8.0, 0, 0, -Math.PI * 0.46);
+      a.cone('white', 0.18, 0.65, 8, 9.15, 4.48, -8.0, 0, 0, -Math.PI * 0.46);
+    }
+  ),
 };
 
 export const BUILDING_SAMPLE_IDS = Object.keys(BUILDING_SAMPLES);

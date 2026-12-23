@@ -1278,6 +1278,48 @@ export function createTextures(renderer) {
   }
   const orchardTex = finishTex(ocC, opts(true, true));
 
+  // Helipad Landing Pad Texture (concrete apron + yellow safety ring + bold H + directional ticks)
+  const [hpC, hp] = makeCanvas(512, 512);
+  {
+    const rng = makeRng(2099);
+    hp.fillStyle = '#3b424d'; hp.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 4800; i++) {
+      const v = 50 + Math.floor(rng() * 28);
+      hp.fillStyle = `rgba(${v},${v + 4},${v + 9},0.28)`;
+      hp.fillRect(rng() * 512, rng() * 512, 2 + rng() * 3, 2 + rng() * 3);
+    }
+    // Concrete expansion joint grid
+    hp.strokeStyle = 'rgba(22,26,32,0.42)'; hp.lineWidth = 3;
+    for (let p = 64; p < 512; p += 64) {
+      hp.beginPath(); hp.moveTo(p, 0); hp.lineTo(p, 512); hp.stroke();
+      hp.beginPath(); hp.moveTo(0, p); hp.lineTo(512, p); hp.stroke();
+    }
+    // Outer yellow/white safety perimeter border
+    hp.strokeStyle = '#facc15'; hp.lineWidth = 12;
+    hp.strokeRect(20, 20, 472, 472);
+    // Corner hazard stripes
+    hp.fillStyle = '#facc15';
+    for (const [cx, cy] of [[24, 24], [448, 24], [24, 448], [448, 448]]) {
+      hp.fillRect(cx, cy, 40, 40);
+    }
+    // Bold yellow circular landing ring
+    hp.strokeStyle = '#facc15'; hp.lineWidth = 22;
+    hp.beginPath(); hp.arc(256, 256, 178, 0, Math.PI * 2); hp.stroke();
+    hp.strokeStyle = '#f8fafc'; hp.lineWidth = 5;
+    hp.beginPath(); hp.arc(256, 256, 158, 0, Math.PI * 2); hp.stroke();
+    // Large central crisp 'H'
+    hp.fillStyle = '#facc15';
+    hp.fillRect(166, 140, 38, 232);
+    hp.fillRect(308, 140, 38, 232);
+    hp.fillRect(166, 237, 180, 38);
+    // Subtle white outline on H
+    hp.strokeStyle = 'rgba(255,255,255,0.85)'; hp.lineWidth = 4;
+    hp.strokeRect(166, 140, 38, 232);
+    hp.strokeRect(308, 140, 38, 232);
+    hp.strokeRect(204, 237, 104, 38);
+  }
+  const helipadTex = finishTex(hpC, opts(false, true));
+
   return {
     terrainDetailTex, terrainBumpTex,
     asphaltTex, asphaltBumpTex, texturesTwo, roadAvenueTex, highwayTex, dirtRoadTex, dirtBumpTex,
@@ -1288,7 +1330,7 @@ export function createTextures(renderer) {
     stuccoWarmTex, stuccoBumpTex, retailStorefront,
     corrugatedSteelTex, corrugatedBumpTex, greenhouseTex, barnRedTex,
     civicStoneTex, civicStoneBumpTex, roofShingleTex, roofShingleBumpTex,
-    officeMid, motelFacade, solarPanelTex, parkingTex, sportsFieldTex, orchardTex,
+    officeMid, motelFacade, solarPanelTex, parkingTex, sportsFieldTex, orchardTex, helipadTex,
     waterTex, waterBumpTex,
     marbleFloorTex, woodPlankTex, woodBumpTex,
     containerTex, hazardRampTex, garageCheckTex, fenceTex,

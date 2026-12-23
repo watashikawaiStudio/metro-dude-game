@@ -27,8 +27,9 @@ function hasDistrictSidewalk(path, mx, mz) {
   if (cls === 'dirt' || cls === 'farm' || cls === 'mountain') return false;
   if (path.id === 'quay' || path.id === 'service') return false;
   if (cls === 'boulevard' || cls === 'urban' || cls === 'alley') return true;
-  if (path.id === 'south' || path.id === 'shore' || path.id === 'west_link2') return true;
+  if (path.id === 'south' || path.id === 'shore' || path.id === 'west_link2' || path.id === 'west_beach') return true;
   if (path.id === 'pacific') return mz > -820;
+  if (path.id === 'west_coast_hwy' || path.id === 'cliff_drive') return mz > -380 && mz < 1050;
   return false;
 }
 
@@ -628,20 +629,27 @@ export function buildStreets({ addGeo, addBox, addCollider, mats, trafficLights,
     for (let si = 0; si < path.pts.length - 1; si++) {
       const [px0, pz0] = path.pts[si], [px1, pz1] = path.pts[si + 1];
       const fullLen = Math.hypot(px1 - px0, pz1 - pz0);
-      if (fullLen < 6) continue;
+      if (fullLen < 4) continue;
       const dx = (px1 - px0) / fullLen, dz = (pz1 - pz0) / fullLen;
       const jA = nearJunctionInfo(px0, pz0);
       const jB = nearJunctionInfo(px1, pz1);
-      const trimA = jA.dist < 2 ? Math.min(fullLen * 0.30, Math.max(half, jA.node.maxW * 0.5) + 0.62) : 0;
-      const trimB = jB.dist < 2 ? Math.min(fullLen * 0.30, Math.max(half, jB.node.maxW * 0.5) + 0.62) : 0;
-      const usableLen = fullLen - trimA - trimB;
-      if (usableLen < 3.5) continue;
-
-      const subCount = Math.max(1, Math.ceil(usableLen / 10));
-      const subLen = usableLen / subCount;
+      const baseTrimA = jA.dist < 2 ? Math.min(fullLen * 0.30, Math.max(half, jA.node.maxW * 0.5) + 0.42) : 0;
+      const baseTrimB = jB.dist < 2 ? Math.min(fullLen * 0.30, Math.max(half, jB.node.maxW * 0.5) + 0.42) : 0;
 
       for (const side of [-1, 1]) {
         const rx = -dz * side, rz = dx * side;
+        // On T-junctions, only trim the side where a cross-street actually opens!
+        const sideOpenA = baseTrimA > 0 && isOnRoad(px0 + rx * (half + 4.2), pz0 + rz * (half + 4.2), 0.25);
+        const sideOpenB = baseTrimB > 0 && isOnRoad(px1 + rx * (half + 4.2), pz1 + rz * (half + 4.2), 0.25);
+        const trimA = sideOpenA ? baseTrimA : (jA.dist < 2 && jA.node.count >= 4 ? baseTrimA : 0);
+        const trimB = sideOpenB ? baseTrimB : (jB.dist < 2 && jB.node.count >= 4 ? baseTrimB : 0);
+        const usableLen = fullLen - trimA - trimB;
+        if (usableLen < 1.8) continue;
+
+        // 3.5m fine subdivision keeps sidewalks flush right up to angled & curved intersections!
+        const subCount = Math.max(1, Math.ceil(usableLen / 3.5));
+        const subLen = usableLen / subCount;
+
         for (let k = 0; k < subCount; k++) {
           const s0 = trimA + k * subLen;
           const s1 = s0 + subLen;
@@ -654,7 +662,7 @@ export function buildStreets({ addGeo, addBox, addCollider, mats, trafficLights,
           const gy = getTerrainHeight(smx, smz);
           if (gy < 0.85) continue;
           // Skip perpendicular road openings
-          if (isOnRoad(smx, smz, 0.28)) continue;
+          if (isOnRoad(smx, smz, 0.22)) continue;
 
           const inCore = Math.abs(smx) < 552 && smz > 10 && smz < 246;
           const uvStrip = (wScale, lScale) => (x, z) => [
@@ -689,10 +697,10 @@ export function buildStreets({ addGeo, addBox, addCollider, mats, trafficLights,
             // Sunset Beach & Lake Park raised coastal timber boardwalk (3.4m wide, +0.24m rise)
             const bwIn = half + 0.45, bwOut = half + 3.85;
             if (
-              isOnRoad(ax + rx * bwIn, az + rz * bwIn, 0.2) ||
-              isOnRoad(bx + rx * bwIn, bz + rz * bwIn, 0.2) ||
-              isOnRoad(ax + rx * bwOut, az + rz * bwOut, 0.2) ||
-              isOnRoad(bx + rx * bwOut, bz + rz * bwOut, 0.2)
+              isOnRoad(ax + rx * bwIn, az + rz * bwIn, 0.18) ||
+              isOnRoad(bx + rx * bwIn, bz + rz * bwIn, 0.18) ||
+              isOnRoad(ax + rx * bwOut, az + rz * bwOut, 0.18) ||
+              isOnRoad(bx + rx * bwOut, bz + rz * bwOut, 0.18)
             ) continue;
             const bwQuad = makeSideQuadOrdered(ax, az, bx, bz, rx, rz, bwIn, bwOut, side);
             appendArrays(boardwalkBuf, clipQuadToTerrain(bwQuad, uvStrip(3.4, 4.2), 0.24));
@@ -720,11 +728,11 @@ export function buildStreets({ addGeo, addBox, addCollider, mats, trafficLights,
           if (!hasDistrictSidewalk(path, mx, mz)) continue;
           const chkOut = half + 0.62 + swWidth;
           if (
-            isOnRoad(mx + rx * (half + 0.6), mz + rz * (half + 0.6), 0.15) ||
-            isOnRoad(ax + rx * (half + 0.6), az + rz * (half + 0.6), 0.15) ||
-            isOnRoad(bx + rx * (half + 0.6), bz + rz * (half + 0.6), 0.15) ||
-            isOnRoad(ax + rx * chkOut, az + rz * chkOut, 0.15) ||
-            isOnRoad(bx + rx * chkOut, bz + rz * chkOut, 0.15)
+            isOnRoad(mx + rx * (half + 0.6), mz + rz * (half + 0.6), 0.12) ||
+            isOnRoad(ax + rx * (half + 0.6), az + rz * (half + 0.6), 0.12) ||
+            isOnRoad(bx + rx * (half + 0.6), bz + rz * (half + 0.6), 0.12) ||
+            isOnRoad(ax + rx * chkOut, az + rz * chkOut, 0.12) ||
+            isOnRoad(bx + rx * chkOut, bz + rz * chkOut, 0.12)
           ) continue;
 
           // Full outer-district curb + gutter + raised concrete sidewalk + outer earth skirt
@@ -752,11 +760,46 @@ export function buildStreets({ addGeo, addBox, addCollider, mats, trafficLights,
           registerSidewalkSpan(ax, az, bx, bz, dx, dz, subLen, side, cIn, swOut, 0.165, false, path.id);
 
           // Sample candidate boulevard furniture/tree locations along outer sidewalk parkways
-          if (k % 2 === 0 && (cls === 'boulevard' || path.id === 'south' || path.id === 'shore' || path.id === 'east_link' || path.id.startsWith('west-') || path.id.startsWith('east') || path.id.startsWith('avenue') || path.id === 'cross' || path.id === 'market' || path.id === 'exchange')) {
+          if (k % 5 === 0 && (cls === 'boulevard' || path.id === 'south' || path.id === 'shore' || path.id === 'east_link' || path.id.startsWith('west-') || path.id.startsWith('east') || path.id.startsWith('avenue') || path.id === 'cross' || path.id === 'market' || path.id === 'exchange')) {
             boulevardSpots.push({
               x: mx, z: mz, dx, dz, rx, rz, half, swOut, cOut, cls, pathId: path.id,
               idx: boulevardSpots.length,
             });
+          }
+        }
+      }
+
+      // Fill outer bend wedge joints at polyline elbows so curved coastal/district sidewalks never gap!
+      if (si < path.pts.length - 2) {
+        const [px2, pz2] = path.pts[si + 2];
+        const l2 = Math.hypot(px2 - px1, pz2 - pz1);
+        if (l2 > 4) {
+          const dx2 = (px2 - px1) / l2, dz2 = (pz2 - pz1) / l2;
+          const cross = dx * dz2 - dz * dx2;
+          if (Math.abs(cross) > 0.06 && Math.abs(cross) < 0.99) {
+            const outerSide = cross > 0 ? -1 : 1;
+            const r1x = -dz * outerSide, r1z = dx * outerSide;
+            const r2x = -dz2 * outerSide, r2z = dx2 * outerSide;
+            const bmx = px1 + (r1x + r2x) * 0.5 * (half + 1.5);
+            const bmz = pz1 + (r1z + r2z) * 0.5 * (half + 1.5);
+            const inCoreB = Math.abs(bmx) < 552 && bmz > 10 && bmz < 246;
+            if (!inCoreB && getTerrainHeight(bmx, bmz) >= 0.85 && !isOnRoad(bmx, bmz, 0.2)) {
+              const isBw = isBoardwalkSide(path, bmx, bmz, (r1x + r2x) * 0.5, (r1z + r2z) * 0.5);
+              if (isBw || hasDistrictSidewalk(path, bmx, bmz)) {
+                const rIn = isBw ? half + 0.45 : half + 0.60;
+                const rOut = isBw ? half + 3.85 : half + 0.62 + swWidth;
+                const pA = [px1 + r1x * rIn, pz1 + r1z * rIn];
+                const pB = [px1 + r1x * rOut, pz1 + r1z * rOut];
+                const pC = [px1 + r2x * rOut, pz1 + r2z * rOut];
+                const pD = [px1 + r2x * rIn, pz1 + r2z * rIn];
+                if (!isOnRoad(pB[0], pB[1], 0.15) && !isOnRoad(pC[0], pC[1], 0.15)) {
+                  const q = outerSide > 0 ? [pA, pB, pC, pD] : [pA, pD, pC, pB];
+                  const targetBuf = isBw ? boardwalkBuf : sidewalkBuf;
+                  const rise = isBw ? 0.24 : 0.165;
+                  appendArrays(targetBuf, clipQuadToTerrain(q, (x, z) => [(x - px1) / 3.2, (z - pz1) / 3.2], rise));
+                }
+              }
+            }
           }
         }
       }

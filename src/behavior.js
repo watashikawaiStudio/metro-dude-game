@@ -167,7 +167,7 @@ export function stepExit(n, dt, time) {
   const open = ease(t / 0.45) * (1 - ease((t - 1.16) / 0.46));
   const walking = ease((t - 0.28) / 0.99);
   const door = v.visual.doors.find((d) => d.side === exit.side);
-  door.pivot.rotation.y = -exit.side * open * 1.17;
+  if (door) door.pivot.rotation.y = -exit.side * open * 1.17;
   const dist = exit.side * (v.spec.w * 0.35 + walking * (v.spec.w * 0.15 + 1.04));
   n.x = v.x + Math.cos(v.yaw) * dist;
   n.z = v.z - Math.sin(v.yaw) * dist;
@@ -181,7 +181,7 @@ export function stepExit(n, dt, time) {
   n.rig.rightLeg.rotation.x -= 1.1 * (1 - walking);
   n.rig.weaponMount.visible = false;
   if (t >= 1.62 || v.dead || !v.isAi || n.dead || n.ragdollTimer > 0) {
-    door.pivot.rotation.y = 0;
+    if (door) door.pivot.rotation.y = 0;
     n.rig.root.visible = n.rig.weaponMount.visible = true;
     n.x = exit.x;
     n.z = exit.z;

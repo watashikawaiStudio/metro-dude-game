@@ -37,13 +37,14 @@ export function createEntityManager(scene, textures, world) {
     visual.root.rotation.y = yaw;
     scene.add(visual.root);
 
-    const maxHp = spec.isSwat ? 650 : spec.isMoto ? 200 : spec.isBoat ? 420 : 360;
+    const maxHp = spec.isSwat ? 650 : spec.isHeli ? 480 : spec.isMoto ? 200 : spec.isBoat ? 420 : 360;
     const v = {
       typeKey, spec, visual,
       x, y, z,
       vx: 0, vy: 0, vz: 0,
       yaw, pitch: 0, roll: 0,
       speed: 0, steer: 0, wheelRot: 0,
+      rotorRpm: 0,
       hp: maxHp, maxHp,
       crashCd: 0,
       burning: false, burnTimer: 0,
@@ -202,6 +203,29 @@ export function createEntityManager(scene, textures, world) {
       return null;
     }
 
+    if (spec.isHeli) {
+      const pads = [...(world.helipads || [])].sort(
+        (a, b) => Math.hypot(a.x - player.x, a.z - player.z) - Math.hypot(b.x - player.x, b.z - player.z)
+      );
+      for (const pad of pads) {
+        if (vehicles.every((o) => o.dead || Math.hypot(o.x - pad.x, o.z - pad.z) > 6.5)) {
+          const h = spawnVehicle('heli', pad.x, pad.z, pad.yaw || 0, false);
+          h.y = pad.y;
+          h.visual.root.position.set(h.x, h.y, h.z);
+          return h;
+        }
+      }
+      // Fallback: spawn slightly offset on the closest helipad
+      if (pads.length) {
+        const pad = pads[0];
+        const h = spawnVehicle('heli', pad.x + 5, pad.z, pad.yaw || 0, false);
+        h.y = pad.y;
+        h.visual.root.position.set(h.x, h.y, h.z);
+        return h;
+      }
+      return null;
+    }
+
     // Deliveries use an open shoulder, including when ordered from indoors.
     // Check the entire hull and an extra five metres of forward clearance.
     const candidates=atDealer ? [[52,128,Math.PI/2],[63,131,Math.PI/2],[45,129,0]] : [];
@@ -334,6 +358,17 @@ export function createEntityManager(scene, textures, world) {
     spawnVehicle('boat', 234, 178, 1.05, false);
     spawnVehicle('boat', 250, 178, 0.20, false);
 
+    // 3B. Flyable Maverick Helicopters stationed on island helipads!
+    const heliPalette = [0x0f3b5f, 0xb91c1c, 0x1e293b, 0x0f766e, 0x3f4e32];
+    let hIdx = 0;
+    for (const pad of world.helipads || []) {
+      if (!pad.hasHeli) continue;
+      const hv = spawnVehicle('heli', pad.x, pad.z, pad.yaw || 0, false);
+      hv.y = pad.y;
+      hv.visual.root.position.set(hv.x, hv.y, hv.z);
+      hv.visual.paintMat.color.setHex(heliPalette[hIdx++ % heliPalette.length]);
+    }
+
     const types=['sedan','taxi','suv','muscle','van','sport'];
     for (let i=0;i<28;i++) {
       const point=trafficPoint();
@@ -411,7 +446,12 @@ export function createEntityManager(scene, textures, world) {
     const front=v.front||0, back=v.back||0;
     v.visual.body.scale.set(1-.12*(v.side||0),v.dead?.63:1,1-.14*(front+back));
     v.visual.body.position.z=(back-front)*v.spec.l*.065;
-    if (v.spec.isBoat) {
+    if (v.spec.isHeli) {
+      v.visual.root.position.set(v.x, v.y, v.z);
+      const rpm = v.rotorRpm || 0;
+      if (v.visual.mainRotor) v.visual.mainRotor.rotation.y += dt * (rpm * 26);
+      if (v.visual.tailRotor) v.visual.tailRotor.rotation.x += dt * (rpm * 36);
+    } else if (v.spec.isBoat) {
       const bob = Math.sin(time * 2.4 + v.x * 0.08 + v.z * 0.08) * 0.11;
       const targetPitch = -Math.min(0.18, Math.max(-0.06, v.speed * 0.005));
       const targetRoll = -v.steer * Math.min(1, Math.abs(v.speed) / 22) * 0.22 + Math.cos(time * 1.9 + v.z * 0.1) * 0.03;
