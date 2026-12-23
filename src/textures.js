@@ -1100,6 +1100,184 @@ export function createTextures(renderer) {
     return finishTex(c, opts(false, true));
   }
 
+  // 12. Mega-City Architectural, Industrial, Farm, Civic & Facility Textures
+  // Corrugated industrial steel cladding + bump
+  const [csC, cs] = makeCanvas(256, 256);
+  {
+    const rng = makeRng(1501);
+    cs.fillStyle = '#c5cdd8'; cs.fillRect(0, 0, 256, 256);
+    for (let x = 0; x < 256; x += 8) {
+      cs.fillStyle = '#9aa4b2'; cs.fillRect(x, 0, 3, 256);
+      cs.fillStyle = '#e5ebf2'; cs.fillRect(x + 3, 0, 2, 256);
+      cs.fillStyle = '#b4becb'; cs.fillRect(x + 5, 0, 3, 256);
+    }
+    for (let y = 64; y < 256; y += 64) {
+      cs.fillStyle = 'rgba(42,48,58,0.34)'; cs.fillRect(0, y, 256, 2);
+      for (let x = 4; x < 256; x += 16) {
+        cs.fillStyle = 'rgba(30,36,44,0.45)'; cs.fillRect(x, y - 3, 2, 2);
+      }
+    }
+    for (let i = 0; i < 1600; i++) {
+      cs.fillStyle = rng() < 0.5 ? 'rgba(255,255,255,0.06)' : 'rgba(30,36,44,0.06)';
+      cs.fillRect(rng() * 256, rng() * 256, 2, 3);
+    }
+  }
+  const corrugatedSteelTex = finishTex(csC, opts(true, true));
+  const corrugatedBumpTex = makeBumpFromCanvas(csC, 1.8, maxAniso);
+
+  // Translucent polycarbonate greenhouse roof/wall paneling
+  const [ghC, gh] = makeCanvas(256, 256);
+  {
+    gh.fillStyle = '#dceee9'; gh.fillRect(0, 0, 256, 256);
+    for (let x = 0; x < 256; x += 16) {
+      gh.fillStyle = 'rgba(255,255,255,0.42)'; gh.fillRect(x + 2, 0, 10, 256);
+      gh.fillStyle = 'rgba(92,118,112,0.38)'; gh.fillRect(x, 0, 2, 256);
+    }
+    gh.strokeStyle = 'rgba(72,94,90,0.65)'; gh.lineWidth = 4;
+    for (let y = 0; y <= 256; y += 64) {
+      gh.beginPath(); gh.moveTo(0, y); gh.lineTo(256, y); gh.stroke();
+    }
+  }
+  const greenhouseTex = finishTex(ghC, opts(true, true));
+
+  // California red vertical barn timber planks
+  const [brC, br] = makeCanvas(256, 256);
+  {
+    const rng = makeRng(1517);
+    br.fillStyle = '#9c2c26'; br.fillRect(0, 0, 256, 256);
+    for (let x = 0; x < 256; x += 16) {
+      const sh = Math.floor((rng() - 0.5) * 20);
+      br.fillStyle = `rgb(${156 + sh},${44 + Math.floor(sh * 0.4)},${38 + Math.floor(sh * 0.4)})`;
+      br.fillRect(x + 1, 0, 14, 256);
+      br.fillStyle = 'rgba(40,10,8,0.52)'; br.fillRect(x, 0, 2, 256);
+    }
+  }
+  const barnRedTex = finishTex(brC, opts(true, true));
+
+  // Warm California civic limestone / travertine ashlar stone + bump
+  const [cvC, cv] = makeCanvas(512, 512);
+  {
+    const rng = makeRng(1523);
+    cv.fillStyle = '#e7dfd0'; cv.fillRect(0, 0, 512, 512);
+    const rh = 64, cw = 128;
+    for (let r = 0; r < 8; r++) {
+      const off = (r % 2) * (cw * 0.5);
+      for (let c = -1; c <= 4; c++) {
+        const d = Math.floor((rng() - 0.5) * 14);
+        cv.fillStyle = `rgb(${232 + d},${224 + d},${208 + d})`;
+        cv.fillRect(c * cw + off + 2, r * rh + 2, cw - 4, rh - 4);
+      }
+      cv.fillStyle = 'rgba(130,118,100,0.42)';
+      cv.fillRect(0, r * rh, 512, 2.5);
+    }
+    for (let i = 0; i < 6000; i++) {
+      cv.fillStyle = rng() < 0.5 ? 'rgba(255,252,245,0.08)' : 'rgba(110,98,82,0.08)';
+      cv.fillRect(rng() * 512, rng() * 512, 2, 2);
+    }
+  }
+  const civicStoneTex = finishTex(cvC, opts(true, true));
+  const civicStoneBumpTex = makeBumpFromCanvas(cvC, 1.5, maxAniso);
+
+  // Architectural roof shingles (slate/charcoal/earth residential roof alternative to terracotta)
+  const [rsC, rs] = makeCanvas(256, 256);
+  {
+    const rng = makeRng(1531);
+    rs.fillStyle = '#4e5259'; rs.fillRect(0, 0, 256, 256);
+    for (let r = 0; r < 16; r++) {
+      const off = (r % 2) * 16;
+      for (let c = -1; c < 9; c++) {
+        const d = Math.floor((rng() - 0.5) * 24);
+        rs.fillStyle = `rgb(${82 + d},${84 + d},${88 + d})`;
+        rs.fillRect(c * 32 + off + 1, r * 16 + 1, 30, 14);
+      }
+      rs.fillStyle = 'rgba(20,22,26,0.52)'; rs.fillRect(0, r * 16, 256, 2);
+    }
+  }
+  const roofShingleTex = finishTex(rsC, opts(true, true));
+  const roofShingleBumpTex = makeBumpFromCanvas(rsC, 1.8, maxAniso);
+
+  // Mid-rise Southern California ribbon-window office & coastal motel facades (diffuse + emissive + bump)
+  const officeMid = makeFacadePair({
+    seed: 1543, bg: '#dfd8cc', trim: '#b8afa0', cols: 4, rows: 4, winPadX: 6, winPadY: 16,
+    darkWin: '#1e354d', litWarm: '#ffdf9e', litCool: '#a5e1ff', modern: true,
+  });
+  const motelFacade = makeFacadePair({
+    seed: 1559, bg: '#f2e2ce', trim: '#c78c62', cols: 4, rows: 2, winPadX: 14, winPadY: 16,
+    darkWin: '#283d4d', litWarm: '#ffe29c', litCool: '#c8f0ff', spanish: true,
+  });
+
+  // Solar photovoltaic panel grid
+  const [spC, sp] = makeCanvas(256, 256);
+  {
+    sp.fillStyle = '#152d52'; sp.fillRect(0, 0, 256, 256);
+    sp.strokeStyle = '#93c5fd'; sp.lineWidth = 2;
+    for (let i = 0; i <= 256; i += 32) {
+      sp.beginPath(); sp.moveTo(i, 0); sp.lineTo(i, 256); sp.stroke();
+      sp.beginPath(); sp.moveTo(0, i); sp.lineTo(256, i); sp.stroke();
+    }
+    sp.strokeStyle = '#cbd5e1'; sp.lineWidth = 6; sp.strokeRect(3, 3, 250, 250);
+  }
+  const solarPanelTex = finishTex(spC, opts(true, true));
+
+  // Painted asphalt surface parking lot with stalls & ADA blue bays
+  const [pkC, pk] = makeCanvas(512, 512);
+  {
+    pk.drawImage(asphC, 0, 0);
+    pk.fillStyle = 'rgba(240,244,248,0.88)';
+    // Center driving aisle lines & stall dividers top/bottom
+    pk.fillRect(0, 172, 512, 5);
+    pk.fillRect(0, 336, 512, 5);
+    for (let x = 32; x < 512; x += 64) {
+      pk.fillRect(x, 12, 5, 162);
+      pk.fillRect(x, 338, 5, 162);
+    }
+    // Blue ADA stall highlight on first bay
+    pk.fillStyle = 'rgba(37,99,235,0.65)';
+    pk.fillRect(42, 42, 48, 96);
+    pk.fillStyle = '#f8fafc';
+    pk.fillRect(58, 74, 16, 30);
+  }
+  const parkingTex = finishTex(pkC, opts(true, true));
+
+  // School athletic sports field with mowed grass stripes, pitch lines & running track
+  const [sfC, sf] = makeCanvas(512, 512);
+  {
+    sf.fillStyle = '#a44a38'; sf.fillRect(0, 0, 512, 512);
+    // White oval running track lane lines
+    sf.strokeStyle = 'rgba(250,248,244,0.72)'; sf.lineWidth = 2.5;
+    for (let r = 0; r < 4; r++) {
+      sf.strokeRect(18 + r * 12, 18 + r * 12, 476 - r * 24, 476 - r * 24);
+    }
+    // Mowed green turf infield
+    for (let y = 76; y < 436; y += 30) {
+      sf.fillStyle = ((y - 76) / 30) % 2 === 0 ? '#3c8c3f' : '#4a9e48';
+      sf.fillRect(76, y, 360, 30);
+    }
+    // Crisp white field markings
+    sf.strokeStyle = '#f8fafc'; sf.lineWidth = 4;
+    sf.strokeRect(86, 86, 340, 340);
+    sf.beginPath(); sf.moveTo(86, 256); sf.lineTo(426, 256); sf.stroke();
+    sf.beginPath(); sf.arc(256, 256, 42, 0, Math.PI * 2); sf.stroke();
+    sf.strokeRect(186, 86, 140, 48);
+    sf.strokeRect(186, 378, 140, 48);
+  }
+  const sportsFieldTex = finishTex(sfC, opts(false, true));
+
+  // Farm Valley alternating tilled soil & irrigated crop orchard rows
+  const [ocC, oc] = makeCanvas(256, 256);
+  {
+    const rng = makeRng(1579);
+    oc.fillStyle = '#8b6a47'; oc.fillRect(0, 0, 256, 256);
+    for (let x = 0; x < 256; x += 32) {
+      oc.fillStyle = '#4e7c36'; oc.fillRect(x + 4, 0, 20, 256);
+      for (let i = 0; i < 45; i++) {
+        oc.fillStyle = rng() < 0.5 ? '#659642' : '#3a6128';
+        oc.fillRect(x + 4 + rng() * 18, rng() * 256, 4, 5);
+      }
+    }
+  }
+  const orchardTex = finishTex(ocC, opts(true, true));
+
   return {
     terrainDetailTex, terrainBumpTex,
     asphaltTex, asphaltBumpTex, texturesTwo, roadAvenueTex, highwayTex, dirtRoadTex, dirtBumpTex,
@@ -1108,6 +1286,9 @@ export function createTextures(renderer) {
     terracottaTex, terracottaBumpTex,
     glassTower, spanishVilla, coralDeco, coastalCondo, redBrick,
     stuccoWarmTex, stuccoBumpTex, retailStorefront,
+    corrugatedSteelTex, corrugatedBumpTex, greenhouseTex, barnRedTex,
+    civicStoneTex, civicStoneBumpTex, roofShingleTex, roofShingleBumpTex,
+    officeMid, motelFacade, solarPanelTex, parkingTex, sportsFieldTex, orchardTex,
     waterTex, waterBumpTex,
     marbleFloorTex, woodPlankTex, woodBumpTex,
     containerTex, hazardRampTex, garageCheckTex, fenceTex,

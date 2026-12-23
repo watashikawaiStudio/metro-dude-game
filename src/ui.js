@@ -138,9 +138,16 @@ export function createUI(state, cb) {
 
     // Draw Roads onto static radar backdrop
     const toPx = (v) => ((v / MAP_SPAN) * 0.5 + 0.5) * mapBgSize;
-    for(const {x,z,w,h} of cb.footprints){
-      mctx.fillStyle='#d3bd9b';
-      mctx.fillRect(toPx(x-w/2),toPx(z-h/2),w*mapBgSize/4000,h*mapBgSize/4000);
+    for (const { x, z, w, h, col } of cb.footprints) {
+      const px = toPx(x - w / 2), py = toPx(z - h / 2);
+      const pw = Math.max(1.1, w * mapBgSize / 4000), ph = Math.max(1.1, h * mapBgSize / 4000);
+      mctx.fillStyle = col || '#e2c39d';
+      mctx.fillRect(px, py, pw, ph);
+      if (pw > 2.4 && ph > 2.4) {
+        mctx.strokeStyle = 'rgba(24,28,36,0.32)';
+        mctx.lineWidth = 0.6;
+        mctx.strokeRect(px, py, pw, ph);
+      }
     }
     const pxScale = mapBgSize / 4000;
     for(let x=675;x<1380;x+=120)for(const z of [-1200,-782,-515]){
@@ -395,7 +402,7 @@ export function createUI(state, cb) {
     } else {
       $('shopHeaderTitle').textContent = 'BIG ECHO ISLAND · 빠른 이동';
       const tpList = [
-        ...['port','beachWest','lake','crest','east','works','wharf','plaza','cape','airfield','farms','laguna','point'].map(k=>[k,LANDMARKS[k].name]),
+        ...['cityHall','port','beachWest','lake','crest','pinehill','cliffside','east','works','wharf','plaza','cape','airfield','farms','laguna','point'].map(k=>[k,LANDMARKS[k].name]),
         ['safehouse', '🏠 내 집 · 카사 델 솔'],
         ['gunShop', '🔫 AMMU-NATION 총포상'],
         ['carDealer', '🏎️ SUNSET AUTO 대리점'],
@@ -439,14 +446,14 @@ export function createUI(state, cb) {
       mapBg.style.cssText='display:block;width:100%;height:100%';
       atlas.prepend(mapBg);
       const pct=v=>50+50*v/MAP_SPAN;
-      for(const [key,label] of Object.entries({cape:'노스 코브',crest:'힐크레스트',airfield:'빅 에코 공항',westhaven:'웨스트사이드',east:'이스트사이드',safehouse:'다운타운',port:'하버',lake:'레이크 파크',farms:'팜 밸리',works:'산업 지구',point:'사우스 포인트'})){
+      for(const [key,label] of Object.entries({cape:'노스 코브',crest:'힐크레스트',pinehill:'파인힐',airfield:'빅 에코 공항',cityHall:'시청 광장',westhaven:'웨스트사이드',east:'이스트사이드',safehouse:'다운타운',port:'하버',lake:'레이크 파크',cliffside:'클리프사이드',farms:'팜 밸리',works:'산업 지구',point:'사우스 포인트'})){
         const {x,z}=LANDMARKS[key];
         const btn=document.createElement('button');
         btn.textContent=label;
         btn.dataset.tp=key;
         btn.style.cssText='position:absolute;white-space:nowrap;cursor:pointer;background:#09223cd9;color:white;border:1px solid #fff5;border-radius:6px;font:bold 11px sans-serif;padding:3px 4px;transform:translate(-50%,-50%)';
-        btn.style.left=Math.max(14,Math.min(86,pct(x)+(key==='westhaven'?-8:0)))+'%';
-        btn.style.top=(pct(z)+({airfield:-7,east:4,westhaven:-6,safehouse:-3,point:-2}[key]||0))+'%';
+        btn.style.left=Math.max(14,Math.min(86,pct(x)+(key==='westhaven'?-8:key==='cityHall'?-6:0)))+'%';
+        btn.style.top=(pct(z)+({airfield:-7,east:4,westhaven:-6,safehouse:-3,point:-2,cityHall:3}[key]||0))+'%';
         atlas.append(btn);
       }
       const dot=document.createElement('span');

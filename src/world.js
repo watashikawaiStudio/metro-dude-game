@@ -1,7 +1,6 @@
-import {echo} from './echo.js';
-import {finishTown} from './town.js';
-import {buildDistricts} from './districts.js';
-import {buildNature} from './nature.js';
+import { buildBigEchoCity } from './city_builder.js';
+import { finishTown } from './town.js';
+import { buildNature } from './nature.js';
 import { createArchitect } from './architecture.js';
 import { buildStreets, ROAD_RISE } from './streets.js';
 import * as THREE from 'three';
@@ -167,11 +166,33 @@ export function buildWorld(scene, textures, callbacks) {
   mats.tactile = new THREE.MeshStandardMaterial({ map: textures.tactileTex, roughness: 0.72, polygonOffset: true, polygonOffsetFactor: -5 });
   mats.laneArrow = new THREE.MeshStandardMaterial({ map: textures.laneArrowTex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -5 });
   mats.roadPaint = new THREE.MeshStandardMaterial({ color: 0xf6f7f9, roughness: 0.60, polygonOffset: true, polygonOffsetFactor: -5 });
+  mats.corrugatedSteel = new THREE.MeshStandardMaterial({ map: textures.corrugatedSteelTex, bumpMap: textures.corrugatedBumpTex, bumpScale: 0.11, roughness: 0.48, metalness: 0.52 });
+  mats.corrugatedBlue = new THREE.MeshStandardMaterial({ color: 0x4b749f, map: textures.corrugatedSteelTex, bumpMap: textures.corrugatedBumpTex, bumpScale: 0.11, roughness: 0.52, metalness: 0.44 });
+  mats.corrugatedTan = new THREE.MeshStandardMaterial({ color: 0xd9cdb8, map: textures.corrugatedSteelTex, bumpMap: textures.corrugatedBumpTex, bumpScale: 0.10, roughness: 0.60, metalness: 0.32 });
+  mats.greenhouseGlass = new THREE.MeshStandardMaterial({ map: textures.greenhouseTex, color: 0xe6f6f2, roughness: 0.22, metalness: 0.15, transparent: true, opacity: 0.86 });
+  mats.barnRed = new THREE.MeshStandardMaterial({ map: textures.barnRedTex, bumpMap: textures.woodBumpTex, bumpScale: 0.09, roughness: 0.86 });
+  mats.civicStone = new THREE.MeshStandardMaterial({ map: textures.civicStoneTex, bumpMap: textures.civicStoneBumpTex, bumpScale: 0.09, roughness: 0.74 });
+  mats.roofShingle = new THREE.MeshStandardMaterial({ map: textures.roofShingleTex, bumpMap: textures.roofShingleBumpTex, bumpScale: 0.12, roughness: 0.86 });
+  mats.officeMid = new THREE.MeshStandardMaterial({ map: textures.officeMid.map, bumpMap: textures.officeMid.bumpMap, bumpScale: 0.06, emissive: 0xffffff, emissiveMap: textures.officeMid.emissiveMap, emissiveIntensity: 0.14, roughness: 0.58, metalness: 0.18 });
+  mats.motelFacade = new THREE.MeshStandardMaterial({ map: textures.motelFacade.map, bumpMap: textures.motelFacade.bumpMap, bumpScale: 0.06, emissive: 0xffffff, emissiveMap: textures.motelFacade.emissiveMap, emissiveIntensity: 0.14, roughness: 0.76 });
+  mats.solarPanel = new THREE.MeshStandardMaterial({ map: textures.solarPanelTex, roughness: 0.16, metalness: 0.72, envMapIntensity: 1.2 });
+  mats.parkingLot = new THREE.MeshStandardMaterial({ map: textures.parkingTex, bumpMap: textures.asphaltBumpTex, bumpScale: 0.06, roughness: 0.88, polygonOffset: true, polygonOffsetFactor: -2 });
+  mats.sportsField = new THREE.MeshStandardMaterial({ map: textures.sportsFieldTex, roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -2 });
+  mats.orchardRow = new THREE.MeshStandardMaterial({ map: textures.orchardTex, roughness: 0.92 });
+  mats.steelTeal = new THREE.MeshStandardMaterial({ color: 0x1e7d7b, map: textures.containerTex, roughness: 0.46, metalness: 0.42 });
+  mats.steelOrange = new THREE.MeshStandardMaterial({ color: 0xd96b27, map: textures.containerTex, roughness: 0.46, metalness: 0.42 });
+  mats.steelWhite = new THREE.MeshStandardMaterial({ color: 0xe9eef4, map: textures.containerTex, roughness: 0.42, metalness: 0.36 });
+  mats.craneRed = new THREE.MeshStandardMaterial({ color: 0xc83228, roughness: 0.44, metalness: 0.45 });
+  mats.glassBlue = new THREE.MeshStandardMaterial({ color: 0x3b78a8, roughness: 0.12, metalness: 0.78, envMapIntensity: 1.35 });
+  mats.lifeguardBlue = new THREE.MeshStandardMaterial({ color: 0x2574b8, roughness: 0.56 });
+  mats.tentOrange = new THREE.MeshStandardMaterial({ color: 0xe67e22, roughness: 0.78 });
+  mats.tentTeal = new THREE.MeshStandardMaterial({ color: 0x16a085, roughness: 0.78 });
   mats.glassTower.userData.reflective = true;
   mats.storeGlass.userData.reflective = true;
+  mats.glassBlue.userData.reflective = true;
   mats.brushedSteel.userData.reflective = true;
   mats.gold.userData.reflective = true;
-  facadeMats.push(mats.glassTower, mats.spanishVilla, mats.coralDeco, mats.coastalCondo, mats.redBrick, mats.retail);
+  facadeMats.push(mats.glassTower, mats.spanishVilla, mats.coralDeco, mats.coastalCondo, mats.redBrick, mats.retail, mats.officeMid, mats.motelFacade);
   lampMaterials.push(mats.lampGlow);
 
   const TILED_ROAD_MATS = new Set([
@@ -1066,10 +1087,11 @@ export function buildWorld(scene, textures, callbacks) {
     stuntRings.push({ mesh: ring, x: st.rx, y: st.ry, z: st.rz, cooldown: 0 });
   }
 
-  buildDistricts({addBox,addGeo,addCollider,addTerracottaRoof,buildingMinimap,mats,addPalm:addPalmTree});
-  finishTown(addBox,addGeo,addCollider,addSignCanvas,ramps,addPalmTree);
-  echo(scene,addCollider,addSignCanvas,ramps,buildingMinimap);
-  buildNature(scene, textures, detailMeshes);
+  finishTown(addBox, addGeo, addCollider, addSignCanvas, ramps, addPalmTree);
+  const cityStats = buildBigEchoCity({
+    scene, mats, addBox, addGeo, addCollider, addSignCanvas,
+    colliders, interiors, ramps, buildingMinimap,
+  });
   // Batch static geometry by material. Release the source meshes after merging.
   function flushBuckets(bucketMap, storeTarget) {
     for (const [key, list] of bucketMap.entries()) {
@@ -1081,7 +1103,7 @@ export function buildWorld(scene, textures, callbacks) {
       mesh.matrixAutoUpdate=false;
       mesh.matrixWorldAutoUpdate=false;
       mesh.receiveShadow = true;
-      mesh.castShadow = !['asphalt','twoLane','roadAvenue','highway','dirtRoad','crosswalk','laneArrow','roadPaint','tactile','sidewalk','sidewalkStrip','curb','curbRed','gutter','boardwalk','marble','poolWater','fence'].includes(matKey);
+      mesh.castShadow = !['asphalt','twoLane','roadAvenue','highway','dirtRoad','crosswalk','laneArrow','roadPaint','tactile','sidewalk','sidewalkStrip','curb','curbRed','gutter','boardwalk','marble','poolWater','fence','parkingLot','sportsField','orchardRow'].includes(matKey);
       scene.add(mesh);
       if (storeTarget) storeTarget.push(mesh);
     }
@@ -1110,6 +1132,7 @@ export function buildWorld(scene, textures, callbacks) {
       }
   }
   finishStreets(scene, { isPointBlocked, interiors });
+  buildNature(scene, textures, detailMeshes, isPointBlocked);
   function nearby(x,z,r=0){
     return !cells||r>12?colliders:cells.get(Math.floor(x/32)*512+Math.floor(z/32))||empty;
   }
@@ -1209,6 +1232,13 @@ export function buildWorld(scene, textures, callbacks) {
 
     vaultPivot.rotation.y += (vaultOpenTarget - vaultPivot.rotation.y) * Math.min(1, dt * 2.5);
     ferrisWheel.rotation.z = time * 0.16;
+    for (let i = 0; i < cityStats.animatedRotors.length; i++) {
+      const hub = cityStats.animatedRotors[i];
+      hub.rotation.z = time * 0.85 + (hub.userData.phase || 0);
+    }
+    for (let i = 0; i < cityStats.animatedRadars.length; i++) {
+      cityStats.animatedRadars[i].rotation.y = time * 1.4;
+    }
 
     const winEmit = timeMode === 2 ? 1.15 : timeMode === 1 ? 0.55 : 0.14;
     for (const fm of facadeMats) fm.emissiveIntensity = winEmit;
@@ -1257,7 +1287,7 @@ export function buildWorld(scene, textures, callbacks) {
   }
 
   return {
-    colliders, ramps, interiors, interactables, buildingMinimap, props, stuntRings, trafficLights,
+    colliders, ramps, interiors, interactables, buildingMinimap, props, stuntRings, trafficLights, cityStats,
     nearby, getGroundHeight, isPointBlocked, resolveCollision, raycastWorld, updateWorld, setDetailDensity,
     syncOceanAtmosphere,
     resetVault: () => { vaultOpenTarget = 0; },

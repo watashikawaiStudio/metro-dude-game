@@ -688,6 +688,12 @@ export function buildStreets({ addGeo, addBox, addCollider, mats, trafficLights,
           if (board) {
             // Sunset Beach & Lake Park raised coastal timber boardwalk (3.4m wide, +0.24m rise)
             const bwIn = half + 0.45, bwOut = half + 3.85;
+            if (
+              isOnRoad(ax + rx * bwIn, az + rz * bwIn, 0.2) ||
+              isOnRoad(bx + rx * bwIn, bz + rz * bwIn, 0.2) ||
+              isOnRoad(ax + rx * bwOut, az + rz * bwOut, 0.2) ||
+              isOnRoad(bx + rx * bwOut, bz + rz * bwOut, 0.2)
+            ) continue;
             const bwQuad = makeSideQuadOrdered(ax, az, bx, bz, rx, rz, bwIn, bwOut, side);
             appendArrays(boardwalkBuf, clipQuadToTerrain(bwQuad, uvStrip(3.4, 4.2), 0.24));
             const haIn = getTerrainHeight(ax + rx * bwIn, az + rz * bwIn);
@@ -712,7 +718,14 @@ export function buildStreets({ addGeo, addBox, addCollider, mats, trafficLights,
           }
 
           if (!hasDistrictSidewalk(path, mx, mz)) continue;
-          if (isOnRoad(mx + rx * (half + 0.6), mz + rz * (half + 0.6), 0.15)) continue;
+          const chkOut = half + 0.62 + swWidth;
+          if (
+            isOnRoad(mx + rx * (half + 0.6), mz + rz * (half + 0.6), 0.15) ||
+            isOnRoad(ax + rx * (half + 0.6), az + rz * (half + 0.6), 0.15) ||
+            isOnRoad(bx + rx * (half + 0.6), bz + rz * (half + 0.6), 0.15) ||
+            isOnRoad(ax + rx * chkOut, az + rz * chkOut, 0.15) ||
+            isOnRoad(bx + rx * chkOut, bz + rz * chkOut, 0.15)
+          ) continue;
 
           // Full outer-district curb + gutter + raised concrete sidewalk + outer earth skirt
           const gQuad = makeSideQuadOrdered(ax, az, bx, bz, rx, rz, half - 0.06, half + 0.42, side);

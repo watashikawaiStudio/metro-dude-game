@@ -53,6 +53,9 @@ export const LANDMARKS = {
   fortMesa:   { x: 168,  z: -148, name: '포트 메사 군사기지',     sub: '경고: 출입 금지 구역' },
   cartelDock: { x: 242,  z: 62,   name: '카르텔 화물 부두',       sub: '위험: 무장 경비 구역' },
   signHill:   { x: 14,   z: -136, name: '바인우드 힐 사인',       sub: 'THEFT CITY LANDMARK' },
+  cityHall:   { x: -680, z: 165,  arrivalOffset: 0, name: '빅 에코 시청 광장', sub: 'CITY HALL PLAZA' },
+  pinehill:   { x: -790, z: -420, arrivalOffset: 0, name: '파인힐 주거지',     sub: 'PINEHILL TERRACE' },
+  cliffside:  { x: -1340, z: 649, arrivalOffset: 0, name: '클리프사이드 전망', sub: 'CLIFFSIDE BLUFFS' },
 };
 
 // The base has an alarm. The docks rely on individual lookouts.
@@ -441,11 +444,33 @@ function island(x, z) {
     }
   }
 
+  // Sculpt two dramatic Catalina-style curved rock breakwater jetties enclosing South Harbor bay
+  // (Strictly south of z=1260 and outside the open channel x=-560..-175 so navigation tests stay deep water!)
+  let breakwaterH = -16.5;
+  if (z > 1220 && z < 1450 && x > -720 && x < 420) {
+    const bwSegs = [
+      // East breakwater arm curving out from SE industrial headland
+      [355, 1265, 225, 1345], [225, 1345, 65, 1368], [65, 1368, -145, 1368],
+      // West breakwater arm extending from South Point east shoulder (stops at x=-592)
+      [-665, 1348, -592, 1366],
+    ];
+    let bwD = Infinity;
+    for (const [ax, az, bx, bz] of bwSegs) {
+      const d = distToSeg(x, z, ax, az, bx, bz).d;
+      if (d < bwD) bwD = d;
+    }
+    if (bwD < 34) {
+      const rockRough = 0.78 + 0.34 * ridged(x * 0.055, z * 0.055, 2);
+      const crest = lerp(4.4 * rockRough, -6.5, smoothstep(7, 30, bwD));
+      breakwaterH = Math.max(breakwaterH, crest);
+    }
+  }
+
   if (coast <= 0) {
     // Seamless bathymetry across open bays & harbor mouth (no shallow bar across polygon crossing!)
     const effOceanDist = Math.min(coast, waterD);
     const sea = seafloorHeight(effOceanDist, x, z, beach);
-    return Math.max(sea, stackH);
+    return Math.max(sea, stackH, breakwaterH);
   }
 
   // =========================================================================
@@ -466,7 +491,7 @@ function island(x, z) {
   const ridgeDetail = 0.52 + 0.62 * macroRidge + 0.25 * medRidge + 0.09 * fineCrag - 0.22 * (1 - gully);
 
   // Smooth organic envelopes (NO straight rectangular boxes!)
-  const airfieldMask = Math.exp(-(((x - 1490) / 145) ** 4 + (z / 390) ** 4));
+  const airfieldMask = Math.exp(-(((x - 1485) / 148) ** 4 + (z / 395) ** 4));
   const farmValleyMask = gauss(1040, -960, 440, 320);
   const urbanBasinMask = gauss(-240, 260, 1080, 660);
 
@@ -520,13 +545,36 @@ function island(x, z) {
   h += cliffRim * cliffZone * (14 + 20 * medRidge + 6 * fineCrag);
 
   // Organic micro-undulation on natural hills, foothills & coastal ground
-  // (keep graded urban/suburban subdivision flats level for neighborhood houses & runway)
-  const subDivWest = smoothstep(-1430, -1340, x) * (1 - smoothstep(-510, -420, x)) * smoothstep(-135, -75, z) * (1 - smoothstep(820, 900, z));
-  const subDivEast = smoothstep(610, 665, x) * (1 - smoothstep(1155, 1230, x)) * smoothstep(-55, 10, z) * (1 - smoothstep(970, 1045, z));
-  const subDivSouth = smoothstep(-560, -495, x) * (1 - smoothstep(85, 165, x)) * smoothstep(375, 435, z) * (1 - smoothstep(990, 1055, z));
-  const flatZone = Math.max(urbanBasinMask, airfieldMask, subDivWest, subDivEast, subDivSouth);
+  // (keep graded urban/suburban subdivision flats, harbor apron, airport, industrial basin & North Cove level!)
+  const subDivWest = smoothstep(-1445, -1355, x) * (1 - smoothstep(-510, -420, x)) * smoothstep(-135, -75, z) * (1 - smoothstep(820, 900, z));
+  const subDivEast = smoothstep(600, 655, x) * (1 - smoothstep(1345, 1400, x)) * smoothstep(-255, -195, z) * (1 - smoothstep(975, 1045, z));
+  const subDivSouth = smoothstep(-560, -495, x) * (1 - smoothstep(105, 175, x)) * smoothstep(375, 435, z) * (1 - smoothstep(1005, 1065, z));
+  const subDivNorthCove = smoothstep(-1525, -1465, x) * (1 - smoothstep(-1135, -1080, x)) * smoothstep(-755, -700, z) * (1 - smoothstep(-555, -505, z));
+  const subDivPinehill = smoothstep(-1050, -985, x) * (1 - smoothstep(-555, -495, x)) * smoothstep(-615, -560, z) * (1 - smoothstep(-380, -330, z));
+  const flatZone = Math.max(urbanBasinMask, airfieldMask, subDivWest, subDivEast, subDivSouth, subDivNorthCove, subDivPinehill);
   const microEnv = (1 - flatZone) * smoothstep(16, 65, coast);
   h += (fbm(x * 0.0085, z * 0.0085, 3) * 4.2 + fbm(x * 0.024, z * 0.024, 2) * 1.2) * microEnv;
+
+  // Sculpted level architectural pads (Airport, South Harbor Apron, Industrial Basin, Eastside Outer, North Cove, South Point Bluff)
+  const gradePad = (cx, cz, hw, hd, falloff, targetH) => {
+    const d = Math.max(Math.abs(x - cx) - hw, Math.abs(z - cz) - hd, 0);
+    if (d < falloff) h = lerp(targetH, h, smoothstep(0, falloff, d));
+  };
+  // Big Echo Airport tarmac, terminal & hangars plateau (dead-flat at 2.6m)
+  gradePad(1485, 0, 112, 375, 48, DOWNTOWN_Y);
+  // Eastside outer neighborhoods & school athletic field (x=645..1355, z=-15..565)
+  gradePad(1000, 275, 355, 290, 42, DOWNTOWN_Y);
+  // South Harbor cargo & ferry terminal apron (x=-735..75, z=985..1095)
+  gradePad(-330, 1040, 405, 56, 36, DOWNTOWN_Y);
+  // Industrial District full basin (factories, logistics, fuel tanks, power plant, water tower)
+  gradePad(935, 1225, 330, 118, 52, DOWNTOWN_Y);
+  // North Cove Resort beachfront terrace
+  gradePad(-1325, -640, 185, 92, 42, DOWNTOWN_Y);
+  // Farm Valley terraced flat center benches (gentle level plateaus for barns/greenhouses/silos)
+  gradePad(1015, -960, 370, 280, 75, roadLevel(x, z));
+  // South Point Lighthouse scenic promontory bluff shelf (centered on lighthouse & keeper's cottage)
+  const spShelfD = Math.hypot(x + 790, z - 1775);
+  if (spShelfD < 52) h = lerp(7.8, h, smoothstep(18, 52, spShelfD));
 
   // Coastal slope profile: wide gentle golden beach vs dramatic steep rocky sea cliffs
   const transitionW = lerp(38, 175, beach);
@@ -549,6 +597,9 @@ function island(x, z) {
     const wDepth = lerp(maxDepth, -0.32, smoothstep(-68, 0, waterD));
     h = lerp(wDepth, h, smoothstep(-10, bankW, waterD));
   }
+
+  // Blend in breakwater jetties over bay water (never blocks z=1160 channel!)
+  if (breakwaterH > h) h = breakwaterH;
 
   // Smooth rounded blend with the inner classic Theft City core
   const innerD = Math.hypot(x / 315, (z + 25) / 215);

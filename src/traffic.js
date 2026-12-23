@@ -250,6 +250,8 @@ export function driveAI(v, player, list, world, chase, dt) {
           if (o === v || o.dead) return false;
           const along = (o.x - v.x) * sz - (o.z - v.z) * sx;
           const lateral = (o.x - x) * sx + (o.z - z) * sz;
+          if (o.speed < 0.25 && o.blockedTime > 1.5 && along <= 0.5 && (o.yieldingTo === v || stop.wait < -6))
+            return false;
           return (
             lateral > -2.45 &&
             lateral < 5 &&
@@ -258,6 +260,7 @@ export function driveAI(v, player, list, world, chase, dt) {
           );
         });
         if (stop.wait <= 0 && !stop.reserved && !v.transfer && (free(0) || yieldGap)) {
+          if (!free(0) && safe(2.65, 12)) v.outer = true;
           v.pull = null;
           v.decision = 6;
         }

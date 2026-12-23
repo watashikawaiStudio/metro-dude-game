@@ -141,28 +141,29 @@ function makePalmCrownGeo() {
   return mergeGeometries(fronds, false);
 }
 
-export function buildNature(scene, textures, detailMeshes) {
+export function buildNature(scene, textures, detailMeshes, isPointBlocked = null) {
   const rng = makeRng(20261222);
 
-  // Exclusion helper: keep roads, inner core, airfield, harbor apron, farms & residential blocks clear!
+  // Exclusion helper: keep roads, inner core, airfield, harbor apron, farms, parks & residential blocks clear!
   function isUrbanOrBuilt(x, z) {
     if (Math.abs(x) < 560 && Math.abs(z) < 340) return true;
-    // Big Echo Airfield runway & hangars
+    // Big Echo Airfield runway, terminal & hangars
     if (x > 1345 && x < 1615 && z > -400 && z < 400) return true;
     // Farm Valley crop blocks
-    if (x > 610 && x < 1440 && z > -1340 && z < -440) return true;
-    // South Harbor & Industrial Warehouse pads
-    if (x > -760 && x < -70 && z > 960 && z < 1120) return true;
-    if (x > 610 && x < 1100 && z > 1110 && z < 1345) return true;
-    // Residential Echo subdivisions
-    if (x > -1425 && x < -525 && z > -120 && z < 825 && Math.hypot(x + 1128, z - 538) > 130) return true;
-    if (x > 625 && x < 1185 && z > -35 && z < 980) return true;
-    if (x > -545 && x < 85 && z > 390 && z < 995) return true;
+    if (x > 610 && x < 1455 && z > -1355 && z < -415) return true;
+    // South Harbor & Industrial Warehouse / Power Plant basins
+    if (x > -760 && x < 110 && z > 960 && z < 1115) return true;
+    if (x > 580 && x < 1315 && z > 1090 && z < 1375) return true;
+    // Residential Westside, Eastside, Riverside & Pinehill subdivisions
+    if (x > -1445 && x < -525 && z > -240 && z < 835 && Math.hypot(x + 1128, z - 538) > 135) return true;
+    if (x > 615 && x < 1380 && z > -240 && z < 985) return true;
+    if (x > -555 && x < 155 && z > 385 && z < 995) return true;
+    if (x > -1045 && x < -545 && z > -635 && z < -345) return true;
     // North Cove & East Hills villa grids
-    if (x > -1485 && x < -1115 && z > -750 && z < -530) return true;
-    if (x > 1005 && x < 1380 && z > 555 && z < 930) return true;
+    if (x > -1525 && x < -1115 && z > -765 && z < -525) return true;
+    if (x > 1005 && x < 1415 && z > 555 && z < 945) return true;
     // Landmarks safety buffer
-    for (const k of ['plaza', 'cape', 'airfield', 'farms', 'laguna', 'point', 'port', 'lake', 'beachWest', 'crest']) {
+    for (const k of ['plaza', 'cape', 'airfield', 'farms', 'laguna', 'point', 'port', 'lake', 'beachWest', 'crest', 'cityHall', 'pinehill', 'cliffside']) {
       const lm = LANDMARKS[k];
       if (lm && Math.hypot(x - lm.x, z - lm.z) < 36) return true;
     }
@@ -226,6 +227,7 @@ export function buildNature(scene, textures, detailMeshes) {
     }
 
     if (isUrbanOrBuilt(x, z) || isOnRoad(x, z, 11)) continue;
+    if (isPointBlocked && isPointBlocked(x, z, 3.6, y + 1.0)) continue;
 
     const nrm = getTerrainNormal(x, z);
     const slope = 1 - nrm.y;
